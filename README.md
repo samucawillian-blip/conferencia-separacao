@@ -5,15 +5,18 @@ App de celular pra conferir pedidos antes de fechar a caixa: bipe item por item 
 **Abrir:** https://samucawillian-blip.github.io/conferencia-separacao/
 
 ## Como funciona
-1. **Pedido**: cole os itens (`código; nome; quantidade`) ou importe um CSV. Pra treinar, use o pedido de exemplo e imprima as etiquetas.
-2. **Conferir**: bipe com a câmera. Item fora do pedido ou unidade a mais trava a tela inteira até você tocar em "Tirei da caixa". Recarregar a página não destrava.
-3. **Código novo**: se o código da embalagem (EAN) não bate com o SKU do pedido, o app pergunta de qual item ele é e guarda a resposta. A aba **Códigos** aceita cadastro em lote.
-4. **Sem bipar**: só com um motivo, e fica marcado na prova.
-5. **Fotos**: caixa aberta e caixa fechada, tiradas na hora, com pedido, data e hora gravados na imagem.
-6. **Prova**: imagem pra compartilhar, resumo pro WhatsApp e **Histórico** salvo no aparelho.
+1. **Pedido**: informe quem está conferindo (obrigatório) e cole os itens (`código; nome; quantidade`) ou importe um CSV. O treino tem um botão próprio e nunca vira prova.
+2. **Conferir**: bipe com a câmera. Item fora do pedido ou unidade a mais trava a tela inteira até o botão de liberação. Recarregar, voltar, trocar de aba, desfazer, digitar ou confirmar manual não destravam.
+3. **Código novo**: se o EAN da embalagem não está cadastrado, o app pergunta de qual item é e pede uma segunda confirmação antes de gravar o vínculo.
+4. **Sem bipar**: digitado aceita só SKU ou EAN (nunca o nome). Confirmar sem bipar exige motivo e segunda confirmação. Tudo sai marcado na prova e no resumo.
+5. **Fotos**: caixa aberta e caixa fechada pela câmera do app, com pedido, data, hora e fuso gravados. Se a câmera falhar, dá pra enviar arquivo, e a prova diz "foto enviada".
+6. **Prova**: imagem e resumo em texto contam a mesma história: método por item, unidades sem leitura e erros travados.
+7. **Histórico**: busca por pedido e data, filtro de treino e cancelados, registro interno, backup e restauração.
+
+Resultados dos testes e checklist de campo: [TESTES.md](TESTES.md).
 
 ## Limites
-- Os dados ficam só no navegador do aparelho; não há servidor nem sincronização.
+- Os dados ficam só no navegador do aparelho; não há servidor nem sincronização. Faça backup pela aba Histórico.
 - A câmera exige HTTPS e não funciona dentro de iframes que bloqueiam câmera.
 - Instale pelo menu do navegador ("Adicionar à tela de início") pra abrir como app e funcionar sem internet.
 

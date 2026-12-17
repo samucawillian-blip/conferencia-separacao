@@ -1,11 +1,8 @@
 "use strict";
-/* Conferência de Separação v2
-   - câmera fora de iframe (hospedagem própria), leitor ZXing local, funciona offline
-   - código de fábrica (EAN) × SKU do pedido: o app aprende o vínculo
-   - trava em tela cheia que sobrevive a recarregar a página
-   - conferir sem bipar exige motivo e aparece na prova
-   - duas fotos tiradas na hora (aberta e fechada), com carimbo de data/hora/pedido
-   - histórico de provas no aparelho (IndexedDB) */
+/* Conferência de Separação v3
+   Regra geral: nenhuma trava sai por voltar, limpar, recarregar, desfazer,
+   digitar, confirmar manual ou fechar e reabrir. Toda exceção vai na prova,
+   no resumo em texto e no histórico. */
 
 (function () {
   /* ================= utilitários ================= */
@@ -17,14 +14,30 @@
   }
   function normCod(c) { return String(c || "").trim().toUpperCase().replace(/^\*+|\*+$/g, "").replace(/\s+/g, ""); }
   function normNome(n) { return String(n || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function fuso() {
+    var m = -new Date().getTimezoneOffset(), s = m >= 0 ? "+" : "-";
+    m = Math.abs(m);
+    return "UTC" + s + Math.floor(m / 60) + (m % 60 ? ":" + String(m % 60).padStart(2, "0") : "");
+  }
   function dataHora(d, comSeg) {
     d = new Date(d);
     var o = { hour: "2-digit", minute: "2-digit" };
     if (comSeg) o.second = "2-digit";
     return d.toLocaleDateString("pt-BR") + " às " + d.toLocaleTimeString("pt-BR", o);
   }
+  function hora(d) { return new Date(d).toLocaleTimeString("pt-BR"); }
+  function diaLocal(d) { d = new Date(d); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function mb(bytes) { return (bytes / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB"; }
+  function contar(n, um, varios) { return n + " " + (n === 1 ? um : varios); }
   function lsGet(k, def) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  /* botão de dois toques: o primeiro arma, o segundo executa */
+  function doisToques(btn, texto, acao) {
+    if (btn.dataset.armado === "1") { delete btn.dataset.armado; btn.textContent = btn.dataset.orig; acao(); return; }
+    btn.dataset.orig = btn.dataset.orig || btn.textContent;
+    btn.dataset.armado = "1"; btn.textContent = texto;
+    setTimeout(function () { if (btn.dataset.armado) { delete btn.dataset.armado; btn.textContent = btn.dataset.orig; } }, 4000);
+  }
 
   /* ================= som e vibração ================= */
   var audioCtx = null;
@@ -37,8 +50,7 @@
   function bipe(freq, dur, delay, tipo) {
     if (!audioCtx) return;
     try {
-      var t = audioCtx.currentTime + (delay || 0);
-      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      var t = audioCtx.currentTime + (delay || 0), o = audioCtx.createOscillator(), g = audioCtx.createGain();
       o.type = tipo || "sine"; o.frequency.value = freq;
       g.gain.setValueAtTime(.2, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
       o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + dur + .02);
@@ -49,38 +61,46 @@
   function somPergunta() { garantirAudio(); bipe(880, .14, 0); bipe(660, .18, .14); }
   function vibrar(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
 
-  /* ================= mapa código de barras → item ================= */
-  /* mapa[codigoDeBarras] = { sku, nome } */
+  /* ================= códigos: EAN → SKU ================= */
+  /* mapa[ean] = { sku, nome, quando, quem }. Treino usa um mapa separado que nunca vai pro real. */
   var mapa = lsGet("cs.mapa", {});
-  /* produtos conhecidos do treino (não ficam salvos no mapa do usuário) */
+  var mapaTreino = lsGet("cs.mapaTreino", {});
   var CATALOGO_TREINO = {
     "CAM-PRETA-M": { sku: "CAM-PRETA-M", nome: "Camiseta Preta M" },
     "CAM-AZUL-G": { sku: "CAM-AZUL-G", nome: "Camiseta Azul G" },
     "MEIA-BRANCA": { sku: "MEIA-BRANCA", nome: "Meia Branca (par)" }
   };
-  function salvarMapa() { lsSet("cs.mapa", mapa); }
+  function salvarMapa() { lsSet("cs.mapa", mapa); lsSet("cs.mapaTreino", mapaTreino); }
+  function mapaAtivo() { return state.exemplo ? mapaTreino : mapa; }
+  function buscarMapa(cod) {
+    if (state.exemplo) return mapaTreino[cod] || CATALOGO_TREINO[cod] || null;
+    return mapa[cod] || null;
+  }
 
-  /* ================= estado da conferência ================= */
+  /* ================= estado ================= */
   var state = null;
   function novoEstado() {
     return {
       id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      pedido: "", quem: "", itens: [], travado: null, erros: [], historico: [],
+      pedido: "", quem: "", itens: [], travado: null, erros: [], log: [], historico: [],
       inicio: null, fim: null, exemplo: false, etapa: 1
     };
   }
   state = novoEstado();
-  var fotos = { aberta: null, fechada: null }; /* dataURL carimbada; não vai pro localStorage */
+  /* fotos: dataURL carimbada + como foi obtida. Grandes demais pro localStorage. */
+  var fotos = { aberta: null, fechada: null };
 
+  function logar(tipo, texto) { state.log.push({ quando: Date.now(), tipo: tipo, texto: texto, quem: state.quem }); }
   function persistir() {
-    if (state && state.itens.length && state.etapa >= 2 && state.etapa <= 3) lsSet("cs.andamento", state);
+    if (state.itens.length && (state.etapa === 2 || state.etapa === 3)) lsSet("cs.andamento", state);
     else lsSet("cs.andamento", null);
   }
+  function bloqueado() { return !!state.travado || modalAberto; }
 
   var EXEMPLO = {
     pedido: "Pedido #1042 (treino)",
     itens: [
-      { codigo: "CAM-PRETA-M", nome: "Camiseta Preta M", qtd: 1 },
+      { codigo: "CAM-PRETA-M", nome: "Camiseta Preta M", qtd: 3 },
       { codigo: "MEIA-BRANCA", nome: "Meia Branca (par)", qtd: 1 }
     ]
   };
@@ -88,7 +108,7 @@
   /* ================= navegação ================= */
   var secaoAtual = "conferir";
   function irSecao(s) {
-    if (state.travado) return;
+    if (bloqueado()) return;
     secaoAtual = s;
     $("fluxo").classList.toggle("hidden", s !== "conferir");
     $("view-historico").classList.toggle("hidden", s !== "historico");
@@ -96,6 +116,8 @@
     ["conferir", "historico", "codigos"].forEach(function (n) { $("nav-" + n).classList.toggle("on", n === s); });
     if (s !== "conferir") { pararCamera(); soltarTela(); }
     else if (state.etapa === 2) manterTela();
+    if (s === "conferir" && state.etapa === 1) validarSetup();
+    atualizarTreino();
     if (s === "historico") abrirHistorico();
     if (s === "codigos") abrirCodigos();
     window.scrollTo(0, 0);
@@ -106,17 +128,22 @@
 
   function irEtapa(n) {
     state.etapa = n;
-    ["view-setup", "view-check", "view-photo", "view-proof"].forEach(function (id, i) {
-      $(id).classList.toggle("hidden", i !== n - 1);
-    });
+    $("view-retomar").classList.add("hidden");
+    ["view-setup", "view-check", "view-photo", "view-proof"].forEach(function (id, i) { $(id).classList.toggle("hidden", i !== n - 1); });
     document.body.classList.toggle("compacto", n === 2 || n === 3);
     for (var i = 1; i <= 4; i++) $("step" + i).className = "step" + (i === n ? " on" : (i < n ? " done" : ""));
     if (n !== 2) { pararCamera(); soltarTela(); } else manterTela();
+    if (n === 1) validarSetup();
+    atualizarTreino();
     persistir();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+  function atualizarTreino() {
+    var t = state.exemplo && secaoAtual === "conferir" && state.etapa >= 2;
+    document.body.classList.toggle("treino", t);
+    $("faixa-treino").classList.toggle("hidden", !t);
+  }
 
-  /* tela acesa durante a conferência */
   var wakeLock = null;
   function manterTela() {
     try { if (navigator.wakeLock && !wakeLock) navigator.wakeLock.request("screen").then(function (w) { wakeLock = w; w.addEventListener("release", function () { wakeLock = null; }); }).catch(function () {}); } catch (e) {}
@@ -126,7 +153,7 @@
     if (document.visibilityState === "visible" && state.etapa === 2 && secaoAtual === "conferir") manterTela();
   });
 
-  /* ================= leitura do pedido ================= */
+  /* ================= 1 · pedido ================= */
   function parseItens(texto) {
     var itens = [], erros = [];
     String(texto || "").split(/\r?\n/).forEach(function (bruta, idx) {
@@ -143,8 +170,8 @@
         qtd = parseInt(partes[partes.length - 1].replace(/[^\d]/g, ""), 10);
         if (isNaN(qtd)) { nome = partes.slice(1).join(", "); qtd = 1; }
       } else if (partes.length === 2) {
-        if (/^\d+$/.test(partes[1].replace(/\s/g, "")) && partes[1].replace(/\s/g, "").length <= 4) { nome = partes[0]; qtd = parseInt(partes[1], 10); }
-        else { codigo = partes[0]; nome = partes[1]; }
+        var q = partes[1].replace(/\s/g, "");
+        if (/^\d{1,4}$/.test(q)) { nome = partes[0]; qtd = parseInt(q, 10); } else { codigo = partes[0]; nome = partes[1]; }
       } else {
         var m = linha.match(/^(\d+)\s*[xX]\s+(.+)$/);
         if (m) { qtd = parseInt(m[1], 10); nome = m[2].trim(); } else nome = linha;
@@ -162,37 +189,56 @@
     return { itens: ordem, erros: erros };
   }
 
+  function validarSetup() {
+    var semNome = !$("in-quem").value.trim();
+    $("btn-comecar").disabled = semNome;
+    $("btn-exemplo").disabled = semNome;
+    $("motivo-comecar").textContent = semNome ? "Informe quem está conferindo." : "";
+    var sug = lsGet("cs.quem", "");
+    var box = $("sugestao-quem");
+    if (sug && $("in-quem").value.trim() !== sug) {
+      box.innerHTML = '<button type="button" class="chip" id="btn-sug-quem">Sou ' + esc(sug) + "</button>";
+      box.classList.remove("hidden");
+    } else box.classList.add("hidden");
+  }
+  $("in-quem").addEventListener("input", validarSetup);
+  $("sugestao-quem").addEventListener("click", function (ev) {
+    if (ev.target.id === "btn-sug-quem") { $("in-quem").value = lsGet("cs.quem", ""); validarSetup(); }
+  });
+
   function comecarConferencia(pedido, quem, lista, exemplo) {
     state = novoEstado();
     state.pedido = pedido || "Pedido sem número";
-    state.quem = quem || "";
+    state.quem = quem;
     state.itens = lista.map(function (it) {
       return { codigo: it.codigo || "", nome: it.nome, qtd: it.qtd, conferidos: 0, bipados: 0, digitados: 0, vinculados: 0, testes: 0, manuais: [] };
     });
     state.inicio = Date.now();
     state.exemplo = !!exemplo;
+    logar("inicio", (exemplo ? "Treino iniciado" : "Conferência iniciada") + " por " + quem);
     fotos = { aberta: null, fechada: null };
-    limparFotosUI();
-    esconderFeedback();
+    limparFotosUI(); esconderFeedback();
     renderCheck();
     irEtapa(2);
   }
-
   $("btn-exemplo").addEventListener("click", function () {
+    var quem = $("in-quem").value.trim();
+    if (!quem) { validarSetup(); $("in-quem").focus(); return; }
     garantirAudio();
-    $("in-pedido").value = EXEMPLO.pedido;
-    $("in-itens").value = EXEMPLO.itens.map(function (i) { return i.codigo + "; " + i.nome + "; " + i.qtd; }).join("\n");
-    $("erro-setup").classList.add("hidden");
-    comecarConferencia(EXEMPLO.pedido, $("in-quem").value.trim(), EXEMPLO.itens, true);
+    lsSet("cs.quem", quem);
+    /* o exemplo nunca é escrito no formulário do pedido real */
+    comecarConferencia(EXEMPLO.pedido, quem, EXEMPLO.itens, true);
   });
   $("btn-comecar").addEventListener("click", function () {
     garantirAudio();
-    var r = parseItens($("in-itens").value), caixa = $("erro-setup");
-    var msg = !r.itens.length ? "Cole pelo menos um item do pedido, ou toque em “Treinar com pedido de exemplo”." : r.erros.join(" ");
+    var quem = $("in-quem").value.trim(), caixa = $("erro-setup");
+    var r = parseItens($("in-itens").value);
+    var msg = !quem ? "Informe quem está conferindo." : !r.itens.length ? "Cole pelo menos um item do pedido." : r.erros.join(" ");
     if (msg) { caixa.textContent = msg; caixa.classList.remove("hidden"); return; }
     caixa.classList.add("hidden");
-    lsSet("cs.quem", $("in-quem").value.trim());
-    comecarConferencia($("in-pedido").value.trim(), $("in-quem").value.trim(), r.itens, false);
+    lsSet("cs.quem", quem);
+    comecarConferencia($("in-pedido").value.trim(), quem, r.itens, false);
+    $("in-pedido").value = ""; $("in-itens").value = "";
   });
   $("in-csv").addEventListener("change", function (ev) {
     var f = ev.target.files && ev.target.files[0];
@@ -207,19 +253,23 @@
     ev.target.value = "";
   });
 
-  /* ================= conferência ================= */
+  /* ================= 2 · conferência ================= */
   function totalQtd() { return state.itens.reduce(function (s, i) { return s + i.qtd; }, 0); }
   function totalConf() { return state.itens.reduce(function (s, i) { return s + i.conferidos; }, 0); }
   function tudoConferido() { return state.itens.length > 0 && state.itens.every(function (i) { return i.conferidos >= i.qtd; }); }
   function proximoIdx() { for (var i = 0; i < state.itens.length; i++) if (state.itens[i].conferidos < state.itens[i].qtd) return i; return -1; }
   function semBipagem(it) { return it.digitados + it.manuais.length + it.testes; }
-  function totalSemBipagem() { return state.itens.reduce(function (s, i) { return s + semBipagem(i); }, 0); }
+  function contagem(itens) {
+    return itens.reduce(function (c, i) {
+      c.bipados += i.bipados; c.digitados += i.digitados; c.manuais += i.manuais.length; c.testes += i.testes; c.total += i.qtd; c.vinculados += i.vinculados;
+      return c;
+    }, { bipados: 0, digitados: 0, manuais: 0, testes: 0, total: 0, vinculados: 0 });
+  }
 
-  function contar(n, um, varios) { return n + " " + (n === 1 ? um : varios); }
   function badgesItem(it) {
     var b = [];
     if (it.bipados) b.push('<span class="badge bipado">✓ Bipado' + (it.bipados > 1 ? " ×" + it.bipados : "") + "</span>");
-    if (it.vinculados) b.push('<span class="badge manual">Código vinculado agora' + (it.vinculados > 1 ? " ×" + it.vinculados : "") + "</span>");
+    if (it.vinculados) b.push('<span class="badge manual">Vínculo novo confirmado' + (it.vinculados > 1 ? " ×" + it.vinculados : "") + "</span>");
     if (it.digitados) b.push('<span class="badge manual">Digitado' + (it.digitados > 1 ? " ×" + it.digitados : "") + "</span>");
     it.manuais.forEach(function (m) { b.push('<span class="badge manual">⚠ Sem bipar: ' + esc(m) + "</span>"); });
     if (it.testes) b.push('<span class="badge manual">Simulação' + (it.testes > 1 ? " ×" + it.testes : "") + "</span>");
@@ -228,13 +278,18 @@
 
   function renderCheck() {
     $("check-pedido").textContent = state.pedido;
-    $("check-quem").textContent = state.quem ? "Conferindo: " + state.quem : "";
-    $("flag-treino").classList.toggle("hidden", !state.exemplo);
-    var tot = totalQtd(), conf = totalConf(), pi = proximoIdx();
+    $("check-quem").textContent = "Conferindo: " + state.quem;
+    var tot = totalQtd(), conf = totalConf(), pi = proximoIdx(), c = contagem(state.itens);
     $("progresso-fill").style.width = (tot ? Math.round(conf / tot * 100) : 0) + "%";
     $("progresso-txt").innerHTML = conf + " de " + tot + " conferido" + (tot === 1 ? "" : "s") +
       (pi >= 0 ? " <span>· próximo: " + esc(state.itens[pi].nome) + "</span>" : " <span>· tudo conferido ✓</span>");
-    $("btn-desfazer").disabled = !state.historico.length;
+    var semLeitura = c.manuais + c.digitados;
+    var av = $("aviso-manual");
+    if (c.manuais > 1 || semLeitura > 1) {
+      av.textContent = "⚠ " + contar(semLeitura, "unidade conferida", "unidades conferidas") + " sem bipar (" + c.manuais + " manual, " + c.digitados + " digitada" + (c.digitados === 1 ? "" : "s") + "). Vai em destaque na prova.";
+      av.classList.remove("hidden");
+    } else av.classList.add("hidden");
+    $("btn-desfazer").disabled = !state.historico.length || !!state.travado;
     $("simulacao").classList.toggle("hidden", !state.exemplo);
 
     $("lista-itens").innerHTML = state.itens.map(function (it, idx) {
@@ -251,14 +306,8 @@
     }).join("");
 
     var btnFoto = $("btn-foto"), motivo = $("motivo-foto");
-    if (!tudoConferido()) {
-      btnFoto.disabled = true;
-      var f = tot - conf;
-      motivo.textContent = "Falta conferir " + contar(f, "unidade", "unidades") + " pra liberar as fotos.";
-    } else {
-      btnFoto.disabled = false;
-      motivo.textContent = "Tudo certo. Agora as fotos da caixa.";
-    }
+    btnFoto.disabled = !tudoConferido() || !!state.travado;
+    motivo.textContent = tudoConferido() ? "Tudo conferido. Agora as fotos da caixa." : "Falta conferir " + contar(tot - conf, "unidade", "unidades") + " pra liberar as fotos.";
     $("sticky-bar").classList.toggle("ativa", tudoConferido());
     renderTrava();
     persistir();
@@ -279,181 +328,295 @@
   function esconderFeedback() {
     $("feedback").className = "hidden"; $("feedback").innerHTML = "";
     $("video-feedback").className = "video-feedback hidden";
+    var ct = document.querySelector("#video-box .contador"); if (ct) ct.remove();
+  }
+  function mostrarContador(txt) {
+    var box = $("video-box"), ct = box.querySelector(".contador");
+    if (!ct) { ct = document.createElement("div"); ct.className = "contador"; box.appendChild(ct); }
+    ct.textContent = txt;
   }
 
   /* ---------- trava ---------- */
   var cameraAntesDaTrava = false;
-  function travar(tipo, cod, nome, extra) {
+  function travar(tipo, cod, nome, sku, motivo) {
     if (state.travado) return;
-    state.travado = { tipo: tipo, codigo: cod, nome: nome || "", extra: extra || "" };
-    state.erros.push({ tipo: tipo, codigo: cod, nome: nome || "", quando: Date.now() });
+    state.travado = { tipo: tipo, codigo: cod, nome: nome || "", sku: sku || "", motivo: motivo || "", quando: Date.now() };
+    state.erros.push({ tipo: tipo, codigo: cod, nome: nome || "", sku: sku || "", motivo: motivo || "", quando: Date.now(), liberadoPor: "", liberadoEm: null });
+    logar("trava", (tipo === "quantidade" ? "Unidade a mais" : "Item errado") + ": " + (nome || cod) + (cod ? " [" + cod + "]" : "") + (motivo ? " (" + motivo + ")" : ""));
     cameraAntesDaTrava = cameraLigada;
     pararCamera();
-    somErro();
-    vibrar([160, 70, 260]);
+    somErro(); vibrar([160, 70, 260]);
     renderCheck();
   }
   function renderTrava() {
     var t = state.travado, el = $("trava");
     document.body.classList.toggle("locked", !!t);
     if (!t) { el.classList.add("hidden"); return; }
-    $("trava-t").textContent = t.tipo === "quantidade" ? "✕ Unidade a mais" : "✕ Item errado";
-    $("trava-bipou").textContent = (t.nome || t.codigo) + (t.nome && t.codigo ? " (" + t.codigo + ")" : "") + (t.extra ? " · " + t.extra : "");
+    var qtd = t.tipo === "quantidade";
+    $("trava-t").textContent = qtd ? "✕ Unidade a mais" : "✕ Item errado";
+    $("btn-tirei").textContent = qtd ? "Tirei a unidade a mais" : "Tirei o item errado da caixa";
+    $("trava-nome").textContent = t.nome || "Produto não cadastrado";
+    $("trava-sku").textContent = [t.sku ? "SKU " + t.sku : "", t.codigo && t.codigo !== t.sku ? "código " + t.codigo : ""].filter(Boolean).join(" · ");
+    $("trava-extra").textContent = t.motivo;
     var falt = state.itens.filter(function (i) { return i.conferidos < i.qtd; });
     $("trava-espera").innerHTML = falt.length ? falt.map(function (i) {
       return "<div>• " + esc(i.nome) + (i.codigo ? " (" + esc(i.codigo) + ")" : "") + " · falta " + (i.qtd - i.conferidos) + "</div>";
-    }).join("") : "Todos os itens já estão completos: esse é sobra.";
+    }).join("") : "Todos os itens já estão completos: o que você bipou é sobra.";
     el.classList.remove("hidden");
-    $("btn-tirei").focus();
   }
   $("btn-tirei").addEventListener("click", function () {
+    if (!state.travado) return;
     garantirAudio();
+    var e = state.erros[state.erros.length - 1];
+    if (e && !e.liberadoEm) { e.liberadoPor = state.quem; e.liberadoEm = Date.now(); }
+    logar("liberou", "Trava liberada por " + state.quem + " (retirou " + (state.travado.nome || state.travado.codigo) + ")");
     state.travado = null;
-    mostrarFeedback("ok", "✓ Liberado", "Item fora da caixa. Continue bipando os itens do pedido.");
+    mostrarFeedback("ok", "✓ Liberado", "Continue bipando os itens do pedido.");
     renderCheck();
     if (cameraAntesDaTrava) ligarCamera();
   });
 
   /* ---------- registrar ---------- */
-  /* fonte: camera | digitado | vinculado | manual | teste */
-  function registrarCerto(idx, fonte, motivo) {
+  /* fonte: camera | digitado | manual | teste; vinc = unidade contada no ato de confirmar vínculo novo */
+  function registrarCerto(idx, fonte, extra) {
     if (state.travado) return;
+    extra = extra || {};
     var it = state.itens[idx];
     it.conferidos++;
     if (fonte === "camera") it.bipados++;
     else if (fonte === "digitado") it.digitados++;
-    else if (fonte === "vinculado") it.vinculados++;
-    else if (fonte === "manual") it.manuais.push(motivo || "sem motivo");
+    else if (fonte === "manual") it.manuais.push(extra.motivo);
     else if (fonte === "teste") it.testes++;
-    state.historico.push({ idx: idx, fonte: fonte });
+    if (extra.vinc) it.vinculados++;
+    state.historico.push({ idx: idx, fonte: fonte, vinc: !!extra.vinc });
+    if (fonte === "digitado") logar("digitado", "Código digitado: " + extra.cod + " → " + it.nome);
+    if (fonte === "manual") logar("manual", "Sem bipar: " + it.nome + " (" + extra.motivo + ")");
     somCerto(); vibrar(60);
     var pi = proximoIdx();
-    var como = { camera: "Bipado ✓", digitado: "Digitado", vinculado: "Código vinculado ✓", manual: "Sem bipar (" + esc(motivo) + ")", teste: "Simulação" }[fonte];
-    var maisUm = it.conferidos < it.qtd && fonte === "camera" ? '<br><span style="color:var(--muted)">Tire da frente da câmera e bipe a próxima unidade.</span>' : "";
-    mostrarFeedback("ok", "✓ Certo", esc(it.nome) + " · " + it.conferidos + " de " + it.qtd + " · " + como + maisUm +
-      (pi >= 0 ? (maisUm ? "" : '<br><span style="color:var(--muted)">Próximo: ' + esc(state.itens[pi].nome) + "</span>") : "<br><b>Tudo conferido.</b> Agora as fotos da caixa."));
+    var como = { camera: "Bipado", digitado: "Digitado", manual: "Sem bipar", teste: "Simulação" }[fonte] + (extra.vinc ? " · vínculo novo" : "");
+    var mais = it.conferidos < it.qtd && fonte === "camera" ? "<br>Tire da frente da câmera e bipe a próxima unidade." : "";
+    mostrarFeedback("ok", "✓ " + it.conferidos + " de " + it.qtd,
+      '<span class="grande">' + esc(it.nome) + '</span><span class="sku">' + esc(it.codigo || "sem código") + " · " + como + "</span>" + mais +
+      (pi >= 0 && !mais ? '<br><span style="color:var(--muted)">Próximo: ' + esc(state.itens[pi].nome) + "</span>" : "") +
+      (pi < 0 ? "<br><b>Tudo conferido.</b> Agora as fotos da caixa." : ""));
+    $("video-feedback").textContent = "✓ " + it.nome + " · " + it.conferidos + " de " + it.qtd;
+    mostrarContador(it.conferidos + " de " + it.qtd);
     renderCheck();
   }
 
+  /* -2 desconhecido · -1 conhecido e fora do pedido · >=0 índice do item */
   function itemDoPedido(cod) {
     for (var i = 0; i < state.itens.length; i++) if (state.itens[i].codigo && state.itens[i].codigo === cod) return i;
-    var m = mapa[cod] || (state.exemplo ? CATALOGO_TREINO[cod] : null);
-    if (!m) return -2; /* desconhecido */
+    var m = buscarMapa(cod);
+    if (!m) return -2;
     for (var j = 0; j < state.itens.length; j++) {
       var it = state.itens[j];
       if (m.sku && it.codigo && it.codigo === normCod(m.sku)) return j;
       if ((!m.sku || !it.codigo) && normNome(it.nome) === normNome(m.nome)) return j;
     }
-    return -1; /* conhecido, mas não é deste pedido */
-  }
-  function nomeConhecido(cod) {
-    var m = mapa[cod] || CATALOGO_TREINO[cod];
-    return m ? m.nome : "";
+    return -1;
   }
 
   function conferirCodigo(bruto, fonte) {
-    if (state.travado || modalAberto) return;
+    if (bloqueado()) return;
     var cod = normCod(bruto);
     if (!cod) return;
     var idx = itemDoPedido(cod);
     if (idx === -2) { abrirVinculo(cod, fonte); return; }
-    if (idx === -1) { travar("errado", cod, nomeConhecido(cod), "não está neste pedido"); return; }
+    if (idx === -1) {
+      var m = buscarMapa(cod);
+      travar("errado", cod, m.nome, m.sku, "não está neste pedido");
+      return;
+    }
     var it = state.itens[idx];
-    if (it.conferidos >= it.qtd) { travar("quantidade", cod, it.nome, "o pedido pede " + it.qtd + " e já está completo"); return; }
-    registrarCerto(idx, fonte);
+    if (it.conferidos >= it.qtd) { travar("quantidade", cod, it.nome, it.codigo, "o pedido pede " + it.qtd + " e já está completo"); return; }
+    registrarCerto(idx, fonte, { cod: cod });
   }
 
+  /* ---------- digitar: só SKU/EAN, nunca o nome ---------- */
+  function erroCodigo(msg) { var e = $("erro-codigo"); e.textContent = msg; e.classList.toggle("hidden", !msg); }
   $("btn-codigo").addEventListener("click", function () {
+    if (bloqueado()) return;
     garantirAudio();
-    var v = $("in-codigo").value;
-    if (!v.trim()) { $("in-codigo").focus(); return; }
-    conferirCodigo(v, "digitado");
+    var bruto = $("in-codigo").value.trim();
+    if (!bruto) { $("in-codigo").focus(); return; }
+    var ehNome = state.itens.some(function (i) { return normNome(i.nome) === normNome(bruto) || normCod(i.nome) === normCod(bruto); });
+    if (/\s/.test(bruto) || ehNome) { erroCodigo("Digite só o SKU ou o EAN da etiqueta, sem espaços. Nome do produto não vale como conferência."); return; }
+    if (!/^[A-Z0-9][A-Z0-9._\-\/]{2,}$/.test(normCod(bruto))) { erroCodigo("Isso não parece um código. Use letras, números e hífen, no mínimo 3 caracteres."); return; }
+    erroCodigo("");
+    conferirCodigo(bruto, "digitado");
     $("in-codigo").value = "";
   });
   $("in-codigo").addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); $("btn-codigo").click(); } });
   document.querySelectorAll("[data-simula]").forEach(function (btn) {
     btn.addEventListener("click", function () { garantirAudio(); conferirCodigo(btn.getAttribute("data-simula"), "teste"); });
   });
+
+  /* desfazer tira a última unidade contada; nunca apaga erro travado nem o registro interno */
   $("btn-desfazer").addEventListener("click", function () {
-    if (state.travado) return;
+    if (bloqueado()) return;
     var u = state.historico.pop();
     if (!u) return;
     var it = state.itens[u.idx];
     it.conferidos = Math.max(0, it.conferidos - 1);
     if (u.fonte === "camera") it.bipados--; else if (u.fonte === "digitado") it.digitados--;
-    else if (u.fonte === "vinculado") it.vinculados--; else if (u.fonte === "manual") it.manuais.pop(); else if (u.fonte === "teste") it.testes--;
+    else if (u.fonte === "manual") it.manuais.pop(); else if (u.fonte === "teste") it.testes--;
+    if (u.vinc) it.vinculados--;
+    logar("desfazer", "Desfez 1 unidade de " + it.nome + " (" + u.fonte + ")" + (u.vinc ? "; o vínculo do código continua salvo" : ""));
     mostrarFeedback("ok", "↩ Desfeito", esc(it.nome) + " voltou pra " + it.conferidos + " de " + it.qtd + ".");
     renderCheck();
   });
 
-  /* ---------- modal: código novo ---------- */
-  var modalAberto = false, vinculoPend = null;
+  /* ---------- trocar quem confere ---------- */
+  $("btn-trocar-quem").addEventListener("click", function () {
+    if (bloqueado()) return;
+    $("mq-nome").value = "";
+    abrirModal("modal-quem"); $("mq-nome").focus();
+  });
+  $("mq-cancelar").addEventListener("click", function () { fecharModal("modal-quem"); });
+  $("mq-ok").addEventListener("click", function () {
+    var n = $("mq-nome").value.trim();
+    if (!n) { $("mq-nome").focus(); return; }
+    trocarQuem(n);
+    fecharModal("modal-quem");
+    renderCheck();
+  });
+  function trocarQuem(n) {
+    if (n === state.quem) return;
+    logar("troca-quem", "Conferente trocado: " + state.quem + " → " + n);
+    state.quem = n;
+    lsSet("cs.quem", n);
+    persistir();
+  }
+
+  /* ---------- modais ---------- */
+  var modalAberto = false;
+  function abrirModal(id) { modalAberto = true; $(id).classList.remove("hidden"); }
+  function fecharModal(id) { $(id).classList.add("hidden"); modalAberto = false; }
+
+  /* ---------- código novo: 2 telas ---------- */
+  var vinc = null; /* { cod, fonte, idx } */
   function abrirVinculo(cod, fonte) {
     var pend = state.itens.map(function (it, i) { return { it: it, i: i }; }).filter(function (x) { return x.it.conferidos < x.it.qtd; });
-    if (!pend.length) { travar("quantidade", cod, "", "todos os itens já estão completos"); return; }
-    vinculoPend = { cod: cod, fonte: fonte };
-    modalAberto = true;
+    if (!pend.length) { travar("quantidade", cod, "", "", "código desconhecido e o pedido já está completo"); return; }
+    vinc = { cod: cod, fonte: fonte, idx: -1 };
     somPergunta(); vibrar([60, 60, 60]);
     $("mv-codigo").textContent = cod;
     $("mv-opcoes").innerHTML = pend.map(function (x) {
       return '<button type="button" class="opcao" data-vinc="' + x.i + '"><span>' + esc(x.it.nome) +
-        "<small>" + (x.it.codigo ? esc(x.it.codigo) + " · " : "") + "falta " + (x.it.qtd - x.it.conferidos) + "</small></span></button>";
+        "<small>" + (x.it.codigo ? "SKU " + esc(x.it.codigo) + " · " : "") + "falta " + (x.it.qtd - x.it.conferidos) + "</small></span></button>";
     }).join("");
-    $("modal-vinculo").classList.remove("hidden");
+    $("mv-passo1").classList.remove("hidden"); $("mv-passo2").classList.add("hidden");
+    abrirModal("modal-vinculo");
   }
-  function fecharVinculo() { modalAberto = false; vinculoPend = null; $("modal-vinculo").classList.add("hidden"); }
   $("mv-opcoes").addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-vinc]");
-    if (!b || !vinculoPend) return;
-    var idx = parseInt(b.getAttribute("data-vinc"), 10), it = state.itens[idx], p = vinculoPend;
-    mapa[p.cod] = { sku: it.codigo, nome: it.nome };
+    if (!b || !vinc) return;
+    /* escolher NÃO vincula nem conta: só leva pra confirmação */
+    vinc.idx = parseInt(b.getAttribute("data-vinc"), 10);
+    var it = state.itens[vinc.idx];
+    $("mv2-cod").textContent = vinc.cod;
+    $("mv2-sku").textContent = it.codigo || "(sem SKU no pedido)";
+    $("mv2-nome").textContent = it.nome;
+    $("mv-passo1").classList.add("hidden"); $("mv-passo2").classList.remove("hidden");
+  });
+  $("mv-voltar").addEventListener("click", function () {
+    if (vinc) vinc.idx = -1;
+    $("mv-passo2").classList.add("hidden"); $("mv-passo1").classList.remove("hidden");
+  });
+  $("mv-confirmar").addEventListener("click", function () {
+    if (!vinc || vinc.idx < 0) return;
+    var p = vinc, it = state.itens[p.idx];
+    mapaAtivo()[p.cod] = { sku: it.codigo, nome: it.nome, quando: Date.now(), quem: state.quem };
     salvarMapa();
-    fecharVinculo();
-    registrarCerto(idx, p.fonte === "teste" ? "teste" : "vinculado");
+    logar("vinculo", "Vínculo confirmado por " + state.quem + ": " + p.cod + " → " + (it.codigo || "sem SKU") + " · " + it.nome);
+    vinc = null;
+    fecharModal("modal-vinculo");
+    registrarCerto(p.idx, p.fonte, { vinc: true, cod: p.cod });
   });
   $("mv-nenhum").addEventListener("click", function () {
-    var p = vinculoPend;
-    fecharVinculo();
-    if (p) travar("errado", p.cod, "", "produto fora do pedido");
+    var p = vinc;
+    vinc = null;
+    fecharModal("modal-vinculo");
+    if (p) travar("errado", p.cod, "", "", "produto fora do pedido (código não cadastrado)");
   });
 
-  /* ---------- modal: confirmar sem bipar ---------- */
-  var MOTIVOS = ["Produto sem etiqueta", "Etiqueta rasgada ou ilegível", "Câmera não lê este código"];
-  var manualIdx = -1, manualMotivo = "";
+  /* ---------- sem bipar: motivo + 2ª tela ---------- */
+  var MOTIVOS = ["Produto sem etiqueta", "Etiqueta danificada", "Câmera não leu", "Outro"];
+  var man = { idx: -1, motivo: "" };
   function abrirManual(idx) {
-    if (state.travado) return;
+    if (bloqueado()) return;
     var it = state.itens[idx];
     if (!it || it.conferidos >= it.qtd) return;
     garantirAudio();
-    manualIdx = idx; manualMotivo = "";
-    modalAberto = true;
-    $("mm-item").innerHTML = "<b>" + esc(it.nome) + "</b> · 1 unidade. Confira com os olhos que é o produto certo antes de confirmar.";
+    man = { idx: idx, motivo: "" };
+    $("mm-item").innerHTML = "<b>" + esc(it.nome) + "</b> (" + esc(it.codigo || "sem SKU") + ") · 1 unidade. Olhe o produto e confira que é o certo.";
     $("mm-motivos").innerHTML = MOTIVOS.map(function (m, i) { return '<button type="button" class="opcao" data-mot="' + i + '">' + esc(m) + "</button>"; }).join("");
-    $("mm-ok").disabled = true;
-    $("modal-manual").classList.remove("hidden");
+    $("mm-obs").value = ""; $("mm-obs").classList.add("hidden");
+    $("mm-continuar").disabled = true;
+    $("mm-passo1").classList.remove("hidden"); $("mm-passo2").classList.add("hidden");
+    abrirModal("modal-manual");
   }
-  function fecharManual() { modalAberto = false; manualIdx = -1; $("modal-manual").classList.add("hidden"); }
+  function validarManual() {
+    var outro = man.motivo === "Outro";
+    $("mm-obs").classList.toggle("hidden", !outro);
+    $("mm-continuar").disabled = !man.motivo || (outro && $("mm-obs").value.trim().length < 3);
+  }
   $("mm-motivos").addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-mot]");
     if (!b) return;
-    manualMotivo = MOTIVOS[parseInt(b.getAttribute("data-mot"), 10)];
+    man.motivo = MOTIVOS[parseInt(b.getAttribute("data-mot"), 10)];
     document.querySelectorAll("#mm-motivos .opcao").forEach(function (o) { o.classList.toggle("sel", o === b); });
-    $("mm-ok").disabled = false;
+    validarManual();
+    if (man.motivo === "Outro") $("mm-obs").focus();
   });
-  $("mm-cancelar").addEventListener("click", fecharManual);
+  $("mm-obs").addEventListener("input", validarManual);
+  $("mm-cancelar").addEventListener("click", function () { fecharModal("modal-manual"); });
+  $("mm-continuar").addEventListener("click", function () {
+    var it = state.itens[man.idx];
+    $("mm2-nome").textContent = it.nome;
+    $("mm2-sku").textContent = it.codigo || "sem SKU";
+    $("mm2-motivo").textContent = motivoTexto();
+    $("mm-passo1").classList.add("hidden"); $("mm-passo2").classList.remove("hidden");
+  });
+  function motivoTexto() { return man.motivo === "Outro" ? "Outro: " + $("mm-obs").value.trim() : man.motivo; }
+  $("mm-voltar").addEventListener("click", function () { $("mm-passo2").classList.add("hidden"); $("mm-passo1").classList.remove("hidden"); });
   $("mm-ok").addEventListener("click", function () {
-    var idx = manualIdx, mot = manualMotivo;
-    fecharManual();
-    if (idx >= 0 && mot) registrarCerto(idx, "manual", mot);
+    var idx = man.idx, mot = motivoTexto();
+    fecharModal("modal-manual");
+    if (idx >= 0 && man.motivo) registrarCerto(idx, "manual", { motivo: mot });
   });
 
-  /* ================= câmera ================= */
+  /* ================= câmera: permissão explicada ================= */
+  function comPermissao(acao) {
+    if (lsGet("cs.permExplicada", false)) { acao(); return; }
+    abrirModal("modal-permissao");
+    $("mp-ok").onclick = function () { lsSet("cs.permExplicada", true); fecharModal("modal-permissao"); acao(); };
+    $("mp-cancelar").onclick = function () { fecharModal("modal-permissao"); };
+  }
+  function motivoFalhaCamera(err) {
+    var n = err && err.name;
+    if (location.protocol !== "https:" && location.hostname !== "localhost") return "A câmera só funciona em endereço seguro (https).";
+    if (n === "NotAllowedError" || n === "SecurityError") return "A câmera foi bloqueada. Libere a câmera pra este site nas configurações do navegador (no iPhone: Ajustes › Safari › Câmera).";
+    if (n === "NotFoundError" || n === "OverconstrainedError") return "Não achei câmera neste aparelho.";
+    if (n === "NotReadableError" || n === "AbortError") return "A câmera está em uso por outro app. Feche os outros apps e tente de novo.";
+    return "Não consegui abrir a câmera.";
+  }
+
+  /* ================= câmera: bipagem ================= */
   var cameraLigada = false, streamAtual = null, detector = null, timer = null, leitorZXing = null;
-  var ultimoCod = "", ultimoVisto = 0;
+  /* mesma etiqueta parada na frente conta 1 vez; pra contar de novo ela precisa
+     sair do quadro (500 ms sem leitura) e voltar, e no mínimo 700 ms entre unidades */
+  var ultimoCod = "", ultimoVisto = 0, ultimoAceito = 0;
+  var GAP_SAIDA = 500, INTERVALO_MIN = 700;
   function codigoDaCamera(cod) {
     var agora = Date.now(), n = normCod(cod);
-    if (n === ultimoCod && agora - ultimoVisto < 1300) { ultimoVisto = agora; return; }
-    ultimoCod = n; ultimoVisto = agora;
+    if (n === ultimoCod) {
+      var saiu = agora - ultimoVisto > GAP_SAIDA;
+      ultimoVisto = agora;
+      if (!saiu || agora - ultimoAceito < INTERVALO_MIN) return;
+    }
+    ultimoCod = n; ultimoVisto = agora; ultimoAceito = agora;
     conferirCodigo(n, "camera");
   }
   function statusCamera(msg) { var el = $("camera-status"); el.textContent = msg || ""; el.classList.toggle("hidden", !msg); }
@@ -467,27 +630,27 @@
     $("btn-camera").textContent = "📷 Bipar com a câmera";
     statusCamera("");
   }
-  var MSG_LIGADA = "Câmera ligada. Certo fica verde; errado trava a tela em vermelho. Pra 2 unidades iguais, tire da frente da câmera entre uma e outra.";
+  var MSG_LIGADA = "Câmera ligada. Certo fica verde; errado trava a tela. Unidades iguais: tire a etiqueta do quadro por meio segundo e traga de volta.";
   async function ligarCamera() {
-    if (state.travado || cameraLigada) return;
+    if (bloqueado() || cameraLigada) return;
     garantirAudio();
     var video = $("video");
     $("btn-camera").textContent = "⏹ Parar câmera";
     $("video-box").classList.remove("hidden");
     statusCamera("Abrindo a câmera…");
-    ultimoCod = ""; ultimoVisto = 0;
+    ultimoCod = ""; ultimoVisto = 0; ultimoAceito = 0;
     var constraints = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sem-camera");
-      var usarNativo = false;
+      var nativo = false;
       if ("BarcodeDetector" in window) {
         try {
           var sup = await window.BarcodeDetector.getSupportedFormats();
           var fmts = ["code_39", "code_128", "ean_13", "ean_8", "upc_a", "upc_e", "qr_code", "itf", "codabar"].filter(function (f) { return sup.indexOf(f) >= 0; });
-          if (fmts.length) { detector = new window.BarcodeDetector({ formats: fmts }); usarNativo = true; }
-        } catch (e) { usarNativo = false; }
+          if (fmts.length) { detector = new window.BarcodeDetector({ formats: fmts }); nativo = true; }
+        } catch (e) { nativo = false; }
       }
-      if (usarNativo) {
+      if (nativo) {
         streamAtual = await navigator.mediaDevices.getUserMedia(constraints);
         video.srcObject = streamAtual;
         await video.play();
@@ -496,172 +659,235 @@
         var loop = async function () {
           if (!cameraLigada) return;
           try {
-            if (!modalAberto && video.readyState >= 2) {
-              var achados = await detector.detect(video);
-              if (achados && achados.length && achados[0].rawValue) codigoDaCamera(achados[0].rawValue);
+            if (!bloqueado() && video.readyState >= 2) {
+              var a = await detector.detect(video);
+              if (a && a.length && a[0].rawValue) codigoDaCamera(a[0].rawValue);
             }
           } catch (e) {}
-          if (cameraLigada) timer = setTimeout(loop, 120);
+          if (cameraLigada) timer = setTimeout(loop, 100);
         };
         loop();
       } else if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
-        leitorZXing = new window.ZXing.BrowserMultiFormatReader(null, 150);
+        leitorZXing = new window.ZXing.BrowserMultiFormatReader(null, 100);
         cameraLigada = true;
         await leitorZXing.decodeFromConstraints(constraints, video, function (res) {
-          if (res && cameraLigada && !modalAberto) codigoDaCamera(res.getText());
+          if (res && cameraLigada && !bloqueado()) codigoDaCamera(res.getText());
         });
         statusCamera(MSG_LIGADA);
       } else throw new Error("sem-leitor");
     } catch (err) {
       pararCamera();
-      var nome = err && err.name;
-      statusCamera(err && err.message === "sem-leitor" ? "Este navegador não lê código de barras. Use Chrome (Android) ou Safari (iPhone) atualizados, ou digite o código abaixo." :
-        nome === "NotAllowedError" ? "A câmera foi bloqueada. Libere a câmera pra este site nas configurações do navegador e toque de novo." :
-        "Não consegui abrir a câmera. Feche outros apps que usam a câmera e tente de novo, ou digite o código abaixo.");
+      statusCamera((err && err.message === "sem-leitor" ? "Este navegador não lê código de barras." : motivoFalhaCamera(err)) +
+        " Enquanto isso, digite o SKU ou EAN abaixo: fica marcado como digitado, e o pedido continua.");
       $("det-digitar").open = true;
     }
   }
-  $("btn-camera").addEventListener("click", function () { if (cameraLigada) pararCamera(); else ligarCamera(); });
+  $("btn-camera").addEventListener("click", function () {
+    if (cameraLigada) pararCamera(); else comPermissao(ligarCamera);
+  });
 
-  /* ================= fotos ================= */
-  var FOTO_MAX_IDADE = 5 * 60 * 1000;
+  /* ================= 3 · fotos (câmera do app; arquivo só se a câmera falhar) ================= */
+  var fotoAlvo = "", fotoStream = null;
   function limparFotosUI() {
     ["aberta", "fechada"].forEach(function (k) {
       $("prev-" + k).classList.add("hidden"); $("prev-" + k).removeAttribute("src");
-      $("slot-" + k).classList.remove("ok"); $("erro-" + k).classList.add("hidden");
+      $("slot-" + k).classList.remove("ok");
     });
     atualizarBotaoProva();
   }
-  function atualizarBotaoProva() {
-    var falta = !fotos.aberta ? "Falta a foto da caixa aberta." : !fotos.fechada ? "Falta a foto da caixa fechada." : "";
-    $("btn-prova").disabled = !!falta;
-    $("motivo-prova").textContent = falta || "Fotos guardadas. Pode fechar o pedido.";
+  function motivoProva() {
+    if (state.travado) return "Travado: resolva a trava primeiro.";
+    if (!tudoConferido()) return "Ainda falta conferir item.";
+    if (!fotos.aberta) return "Falta a foto da caixa aberta.";
+    if (!fotos.fechada) return "Falta a foto da caixa fechada.";
+    if (!$("in-quem-2").value.trim()) return "Informe quem está conferindo.";
+    return "";
   }
-  function receberFoto(tipo, file) {
-    if (!file) return;
-    var erro = $("erro-" + tipo);
-    erro.classList.add("hidden");
-    var idade = file.lastModified ? Date.now() - file.lastModified : 0;
-    if (idade > FOTO_MAX_IDADE) {
-      erro.textContent = "Essa foto é de " + dataHora(file.lastModified) + ". A prova só aceita foto tirada agora: toque de novo e use a câmera.";
-      erro.classList.remove("hidden");
-      return;
-    }
-    var url = URL.createObjectURL(file), img = new Image();
+  function atualizarBotaoProva() {
+    var m = motivoProva();
+    $("btn-prova").disabled = !!m;
+    $("motivo-prova").textContent = m || "Pronto pra fechar o pedido.";
+  }
+  $("in-quem-2").addEventListener("input", atualizarBotaoProva);
+
+  function abrirCamFoto(tipo) {
+    if (bloqueado()) return;
+    fotoAlvo = tipo;
+    $("cf-t").textContent = tipo === "aberta" ? "Caixa aberta: mostre os itens" : "Caixa fechada";
+    $("cf-fallback").classList.add("hidden");
+    $("cf-disparar").classList.remove("hidden");
+    $("cf-disparar").disabled = true;
+    $("cf-status").textContent = "Abrindo a câmera…";
+    $("cam-foto").classList.remove("hidden");
+    modalAberto = true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { falhaCamFoto(null); return; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false })
+      .then(function (s) {
+        fotoStream = s;
+        var v = $("cf-video"); v.srcObject = s;
+        return v.play();
+      })
+      .then(function () { $("cf-disparar").disabled = false; $("cf-status").textContent = "Enquadre a caixa e toque no botão."; })
+      .catch(falhaCamFoto);
+  }
+  function falhaCamFoto(err) {
+    pararCamFoto(true);
+    $("cf-status").textContent = motivoFalhaCamera(err);
+    $("cf-disparar").classList.add("hidden");
+    $("cf-fallback").classList.remove("hidden");
+  }
+  function pararCamFoto(manterTela) {
+    if (fotoStream) { fotoStream.getTracks().forEach(function (t) { t.stop(); }); fotoStream = null; }
+    $("cf-video").srcObject = null;
+    if (!manterTela) { $("cam-foto").classList.add("hidden"); modalAberto = false; }
+  }
+  $("cf-fechar").addEventListener("click", function () { pararCamFoto(false); });
+  $("cf-disparar").addEventListener("click", function () {
+    var v = $("cf-video");
+    if (!v.videoWidth) return;
+    var e = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+    var c = document.createElement("canvas");
+    c.width = Math.round(v.videoWidth * e); c.height = Math.round(v.videoHeight * e);
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+    vibrar(40);
+    guardarFoto(fotoAlvo, c, "camera");
+    pararCamFoto(false);
+  });
+  $("in-foto-arquivo").addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (!f) return;
+    var url = URL.createObjectURL(f), img = new Image();
     img.onload = function () {
-      var max = 1280, e = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      var e = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
       var c = document.createElement("canvas");
       c.width = Math.round(img.naturalWidth * e); c.height = Math.round(img.naturalHeight * e);
-      var x = c.getContext("2d");
-      x.drawImage(img, 0, 0, c.width, c.height);
-      /* carimbo */
-      var faixa = Math.max(44, Math.round(c.width * 0.07)), fs = Math.round(faixa * 0.42);
-      x.fillStyle = "rgba(21,25,27,.82)"; x.fillRect(0, c.height - faixa, c.width, faixa);
-      x.fillStyle = "#f2c200"; x.font = "800 " + fs + "px Arial";
-      var rot = tipo === "aberta" ? "CAIXA ABERTA" : "CAIXA FECHADA";
-      x.fillText(rot, 12, c.height - faixa / 2 + fs * 0.36);
-      var w = x.measureText(rot).width;
-      x.fillStyle = "#fff"; x.font = "600 " + fs + "px Arial";
-      var txt = " · " + state.pedido + " · " + dataHora(Date.now(), true);
-      while (x.measureText(txt).width > c.width - w - 24 && txt.length > 10) txt = txt.slice(0, -2);
-      x.fillText(txt, 12 + w, c.height - faixa / 2 + fs * 0.36);
-      fotos[tipo] = c.toDataURL("image/jpeg", 0.82);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      $("prev-" + tipo).src = fotos[tipo];
-      $("prev-" + tipo).classList.remove("hidden");
-      $("slot-" + tipo).classList.add("ok");
-      atualizarBotaoProva();
+      guardarFoto(fotoAlvo, c, "arquivo");
+      pararCamFoto(false);
     };
-    img.onerror = function () {
-      URL.revokeObjectURL(url);
-      erro.textContent = "Não consegui ler essa foto. Tente de novo.";
-      erro.classList.remove("hidden");
-    };
+    img.onerror = function () { URL.revokeObjectURL(url); $("cf-status").textContent = "Não consegui ler esse arquivo."; };
     img.src = url;
+  });
+  function guardarFoto(tipo, c, modo) {
+    var x = c.getContext("2d"), agora = Date.now();
+    var faixa = Math.max(48, Math.round(c.width * 0.075)), fs = Math.round(faixa * 0.36);
+    x.fillStyle = "rgba(21,25,27,.85)"; x.fillRect(0, c.height - faixa, c.width, faixa);
+    var l1 = (tipo === "aberta" ? "CAIXA ABERTA" : "CAIXA FECHADA") + (modo === "arquivo" ? " · FOTO ENVIADA" : " · TIRADA NO APP");
+    var l2 = state.pedido + " · " + (modo === "arquivo" ? "enviada em " : "") + dataHora(agora, true) + " " + fuso();
+    x.font = "800 " + fs + "px Arial"; x.fillStyle = modo === "arquivo" ? "#ff8a80" : "#f2c200";
+    x.fillText(l1, 12, c.height - faixa + fs * 1.15);
+    x.font = "600 " + fs + "px Arial"; x.fillStyle = "#fff";
+    var t = l2; while (x.measureText(t).width > c.width - 24 && t.length > 10) t = t.slice(0, -2);
+    x.fillText(t, 12, c.height - faixa + fs * 2.3);
+    if (fotos[tipo]) logar("foto-trocada", "Foto da caixa " + tipo + " trocada (anterior de " + hora(fotos[tipo].quando) + ")");
+    logar("foto", "Foto da caixa " + tipo + (modo === "arquivo" ? " ENVIADA como arquivo" : " tirada no app"));
+    fotos[tipo] = { src: c.toDataURL("image/jpeg", 0.82), modo: modo, quando: agora };
+    $("prev-" + tipo).src = fotos[tipo].src;
+    $("prev-" + tipo).classList.remove("hidden");
+    $("slot-" + tipo).classList.add("ok");
+    persistir();
+    atualizarBotaoProva();
   }
-  ["aberta", "fechada"].forEach(function (k) {
-    $("in-foto-" + k).addEventListener("change", function (ev) { receberFoto(k, ev.target.files && ev.target.files[0]); ev.target.value = ""; });
+  document.querySelectorAll("[data-foto]").forEach(function (b) {
+    b.addEventListener("click", function () { var t = b.getAttribute("data-foto"); comPermissao(function () { abrirCamFoto(t); }); });
   });
   $("btn-foto").addEventListener("click", function () {
-    if (state.travado || !tudoConferido()) return;
-    $("in-quem-2").value = state.quem || lsGet("cs.quem", "");
+    if (bloqueado() || !tudoConferido()) return;
+    $("in-quem-2").value = state.quem;
     atualizarBotaoProva();
     irEtapa(3);
   });
-  $("btn-voltar-check").addEventListener("click", function () { renderCheck(); irEtapa(2); });
+  $("btn-voltar-check").addEventListener("click", function () { if (bloqueado()) return; renderCheck(); irEtapa(2); });
 
-  /* ================= prova ================= */
+  /* ================= prova: imagem e texto contam a mesma história ================= */
   function metodosItem(it) {
     var m = [];
     if (it.bipados) m.push("bipado" + (it.bipados > 1 ? " ×" + it.bipados : ""));
-    if (it.vinculados) m.push("código vinculado na hora" + (it.vinculados > 1 ? " ×" + it.vinculados : ""));
+    if (it.vinculados) m.push("vínculo novo confirmado" + (it.vinculados > 1 ? " ×" + it.vinculados : ""));
     if (it.digitados) m.push("digitado" + (it.digitados > 1 ? " ×" + it.digitados : ""));
-    it.manuais.forEach(function (x) { m.push("sem bipar: " + x.toLowerCase()); });
+    it.manuais.forEach(function (x) { m.push("sem bipar: " + x); });
     if (it.testes) m.push("simulação" + (it.testes > 1 ? " ×" + it.testes : ""));
     return m.join(" · ") || "—";
   }
-  /* texto pro cliente: sem registro interno de erros */
-  function resumoCliente(reg) {
-    var l = ["✓ Pedido conferido: " + reg.pedido, "Conferido em " + dataHora(reg.fim) + (reg.quem ? " por " + reg.quem : ""), ""];
-    reg.itens.forEach(function (it) { l.push("✓ " + it.qtd + " × " + it.nome); });
-    l.push("", "Fotos da caixa aberta e fechada registradas.");
-    if (reg.treino) l.unshift("[TREINO: não vale como prova]");
+  /* linhas comuns à imagem e ao texto */
+  function linhasProva(reg) {
+    var c = contagem(reg.itens), sem = c.manuais + c.digitados + c.testes;
+    var L = { avisos: [], erros: "", fotos: "" };
+    L.leitura = "Leitura: " + c.bipados + " bipada" + (c.bipados === 1 ? "" : "s") + " · " + c.digitados + " digitada" + (c.digitados === 1 ? "" : "s") + " · " + c.manuais + " sem bipar" + (c.testes ? " · " + c.testes + " simulada" + (c.testes === 1 ? "" : "s") : "");
+    if (sem) L.avisos.push("⚠ " + sem + " de " + c.total + " unidades conferidas sem leitura do código de barras.");
+    reg.itens.forEach(function (it) { it.manuais.forEach(function (m) { L.avisos.push("⚠ Sem bipar: " + it.nome + " — " + m); }); });
+    if (reg.erros.length) L.erros = "✕ " + contar(reg.erros.length, "erro travado", "erros travados") + " e corrigido" + (reg.erros.length > 1 ? "s" : "") + " antes de fechar: " +
+      reg.erros.map(function (e) { return (e.nome || e.codigo) + (e.tipo === "quantidade" ? " (unidade a mais)" : " (item errado)"); }).join("; ") + ".";
+    L.limpo = !sem && !reg.erros.length;
+    var ma = reg.fotoModos.aberta, mf = reg.fotoModos.fechada;
+    L.fotos = ma === "camera" && mf === "camera" ? "Fotos da caixa aberta e fechada tiradas pela câmera do app, com data e hora gravadas." :
+      "Fotos: caixa aberta " + (ma === "camera" ? "tirada no app" : "ENVIADA como arquivo") + "; caixa fechada " + (mf === "camera" ? "tirada no app" : "ENVIADA como arquivo") + ".";
+    return L;
+  }
+  function resumoTexto(reg) {
+    var L = linhasProva(reg), l = [];
+    if (reg.treino) l.push("TREINO — SIMULAÇÃO, NÃO VALE COMO PROVA", "");
+    l.push("✓ Pedido conferido: " + reg.pedido);
+    l.push("Conferido em " + dataHora(reg.fim) + " (" + fuso() + ") por " + reg.quem);
+    l.push("");
+    reg.itens.forEach(function (it) { l.push((semBipagem(it) ? "⚠ " : "✓ ") + it.qtd + " × " + it.nome + (it.codigo ? " (" + it.codigo + ")" : "") + " — " + metodosItem(it)); });
+    l.push("", L.leitura);
+    if (L.limpo) l.push("Tudo bipado pelo código de barras. Nenhum erro travado.");
+    L.avisos.forEach(function (a) { l.push(a); });
+    if (L.erros) l.push(L.erros);
+    l.push(L.fotos);
     return l.join("\n");
   }
 
-  function carregarImg(src) {
-    return new Promise(function (ok, no) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = no; i.src = src; });
-  }
+  function carregarImg(src) { return new Promise(function (ok, no) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = no; i.src = src; }); }
   function quebrar(ctx, texto, max) {
     var pal = String(texto).split(/\s+/), linhas = [], at = "";
     pal.forEach(function (p) { var t = at ? at + " " + p : p; if (ctx.measureText(t).width > max && at) { linhas.push(at); at = p; } else at = t; });
     if (at) linhas.push(at);
     return linhas;
   }
-  async function gerarProva(reg) {
-    var W = 1080, M = 56, L = W - M * 2;
-    var imgs = await Promise.all([carregarImg(reg.fotos.aberta), carregarImg(reg.fotos.fechada)]);
+  async function gerarProva(reg, srcs) {
+    var W = 1080, M = 56, L = W - M * 2, P = linhasProva(reg);
+    var imgs = await Promise.all([carregarImg(srcs.aberta), carregarImg(srcs.fechada)]);
     var c = document.createElement("canvas");
-    c.width = W; c.height = 900 + reg.itens.length * 160 + 2 * (L * 0.8 + 80);
+    c.width = W; c.height = 1400 + reg.itens.length * 220 + P.avisos.length * 100 + 300 + 2 * (L * 1.1 + 90);
     var x = c.getContext("2d");
+    function txt(t, font, cor, dx, maxW, lh) {
+      x.font = font; x.fillStyle = cor;
+      quebrar(x, t, maxW || L).forEach(function (l, i) { if (i) y += lh; x.fillText(l, M + (dx || 0), y); });
+    }
     x.fillStyle = "#fff"; x.fillRect(0, 0, W, c.height);
-    var topo = reg.treino ? "#f2c200" : "#15191b";
-    x.fillStyle = topo; x.fillRect(0, 0, W, 180);
-    x.fillStyle = reg.treino ? "#1a1600" : "#f2c200"; x.font = "800 32px Arial";
-    x.fillText(reg.treino ? "TREINO · NÃO VALE COMO PROVA" : "CONFERÊNCIA DE SEPARAÇÃO", M, 66);
+    x.fillStyle = reg.treino ? "#f2c200" : "#15191b"; x.fillRect(0, 0, W, 200);
+    x.fillStyle = reg.treino ? "#1a1600" : "#f2c200"; x.font = "800 30px Arial";
+    x.fillText(reg.treino ? "TREINO — SIMULAÇÃO, NÃO VALE COMO PROVA" : "CONFERÊNCIA DE SEPARAÇÃO", M, 66);
     x.fillStyle = reg.treino ? "#1a1600" : "#fff"; x.font = "800 56px Arial";
-    x.fillText("✓ Pedido conferido", M, 138);
-    var y = 250;
-    x.fillStyle = "#15191b"; x.font = "700 40px Arial";
-    quebrar(x, reg.pedido, L).forEach(function (l) { x.fillText(l, M, y); y += 50; });
-    x.font = "400 31px Arial"; x.fillStyle = "#444c47";
-    x.fillText(dataHora(reg.fim) + (reg.quem ? " · por " + reg.quem : ""), M, y); y += 64;
-    x.fillStyle = "#15191b"; x.font = "800 34px Arial"; x.fillText("Itens", M, y); y += 14;
+    x.fillText(reg.treino ? "Simulação de conferência" : "✓ Pedido conferido", M, 146);
+    var y = 270;
+    txt(reg.pedido, "700 40px Arial", "#15191b", 0, L, 50); y += 50;
+    txt(dataHora(reg.fim) + " (" + fuso() + ") · por " + reg.quem, "400 30px Arial", "#444c47", 0, L, 40); y += 66;
+    txt("Itens", "800 34px Arial", "#15191b"); y += 14;
     reg.itens.forEach(function (it) {
       y += 46;
       var ok = semBipagem(it) === 0;
       x.fillStyle = ok ? "#0e7c4a" : "#9a6200"; x.font = "800 38px Arial"; x.fillText(ok ? "✓" : "⚠", M, y);
-      x.fillStyle = "#15191b"; x.font = "700 36px Arial";
-      quebrar(x, it.qtd + " × " + it.nome, L - 64).forEach(function (l, i) { if (i) y += 44; x.fillText(l, M + 56, y); });
-      y += 40; x.fillStyle = ok ? "#5b6660" : "#9a6200"; x.font = "400 28px Arial";
-      quebrar(x, (it.codigo || "sem código") + " · " + metodosItem(it), L - 64).forEach(function (l, i) { if (i) y += 34; x.fillText(l, M + 56, y); });
+      txt(it.qtd + " × " + it.nome, "700 36px Arial", "#15191b", 56, L - 64, 44); y += 40;
+      txt((it.codigo || "sem código") + " · " + metodosItem(it), "400 27px Arial", ok ? "#5b6660" : "#9a6200", 56, L - 64, 34);
       y += 26; x.strokeStyle = "#d3d9d2"; x.setLineDash([8, 8]); x.beginPath(); x.moveTo(M, y); x.lineTo(W - M, y); x.stroke(); x.setLineDash([]);
     });
-    var sb = reg.itens.reduce(function (s, i) { return s + semBipagem(i); }, 0), tot = reg.itens.reduce(function (s, i) { return s + i.qtd; }, 0);
-    y += 50;
-    x.font = "700 30px Arial";
-    x.fillStyle = sb ? "#9a6200" : "#0e7c4a";
-    x.fillText(sb ? "⚠ " + sb + " de " + tot + " unidades conferidas sem leitura do código" : "✓ " + tot + " de " + tot + " unidades bipadas pelo código de barras", M, y);
+    y += 50; txt(P.leitura, "700 29px Arial", "#15191b", 0, L, 38);
+    if (P.limpo) { y += 46; txt("✓ Tudo bipado pelo código de barras. Nenhum erro travado.", "700 29px Arial", "#0e7c4a", 0, L, 38); }
+    P.avisos.forEach(function (a) { y += 44; txt(a, "700 29px Arial", "#9a6200", 0, L, 38); });
+    if (P.erros) { y += 44; txt(P.erros, "700 29px Arial", "#cf1f14", 0, L, 38); }
     [["Caixa aberta", imgs[0]], ["Caixa fechada", imgs[1]]].forEach(function (p) {
-      y += 64; x.fillStyle = "#15191b"; x.font = "800 34px Arial"; x.fillText(p[0], M, y); y += 20;
-      var im = p[1], h = Math.round(L * im.naturalHeight / im.naturalWidth);
-      if (h > L * 1.1) h = Math.round(L * 1.1);
-      var esc2 = Math.max(L / im.naturalWidth, h / im.naturalHeight), dw = im.naturalWidth * esc2, dh = im.naturalHeight * esc2;
+      y += 70; txt(p[0], "800 34px Arial", "#15191b"); y += 20;
+      var im = p[1], h = Math.min(Math.round(L * im.naturalHeight / im.naturalWidth), Math.round(L * 1.1));
+      var s = Math.max(L / im.naturalWidth, h / im.naturalHeight), dw = im.naturalWidth * s, dh = im.naturalHeight * s;
       x.save(); x.beginPath(); x.rect(M, y, L, h); x.clip(); x.drawImage(im, M + (L - dw) / 2, y + (h - dh) / 2, dw, dh); x.restore();
       x.strokeStyle = "#15191b"; x.lineWidth = 4; x.strokeRect(M, y, L, h); y += h;
     });
-    y += 56; x.fillStyle = "#5b6660"; x.font = "600 26px Arial";
-    x.fillText("Fotos tiradas na hora, com data, hora e pedido gravados na imagem.", M, y); y += M;
+    y += 56; txt(P.fotos, "600 26px Arial", "#5b6660", 0, L, 34); y += M;
     var f = document.createElement("canvas"); f.width = W; f.height = Math.min(c.height, y);
     f.getContext("2d").drawImage(c, 0, 0);
     return f;
@@ -675,93 +901,115 @@
       return c.toDataURL("image/jpeg", 0.7);
     });
   }
-  function nomeArquivo(reg) { return "prova-" + (normNome(reg.pedido).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pedido") + ".jpg"; }
+  function nomeArquivo(reg) { return (reg.treino ? "treino-" : "prova-") + (normNome(reg.pedido).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pedido") + ".jpg"; }
 
-  var provaAtual = null; /* { reg, blob, url } */
+  var provaAtual = null;
   $("btn-prova").addEventListener("click", async function () {
-    if (!fotos.aberta || !fotos.fechada) return;
+    if (motivoProva()) { atualizarBotaoProva(); return; }
     var btn = this; btn.disabled = true; $("motivo-prova").textContent = "Gerando a prova…";
-    state.quem = $("in-quem-2").value.trim();
-    if (state.quem) lsSet("cs.quem", state.quem);
+    trocarQuem($("in-quem-2").value.trim());
     state.fim = Date.now();
+    logar("fechado", "Pedido fechado por " + state.quem);
     var reg = {
-      id: state.id, pedido: state.pedido, quem: state.quem, inicio: state.inicio, fim: state.fim,
+      id: state.id, status: "fechado", pedido: state.pedido, quem: state.quem, inicio: state.inicio, fim: state.fim,
       treino: state.exemplo || state.itens.some(function (i) { return i.testes > 0; }),
-      itens: JSON.parse(JSON.stringify(state.itens)), erros: state.erros.slice(), fotos: { aberta: fotos.aberta, fechada: fotos.fechada }
+      itens: JSON.parse(JSON.stringify(state.itens)), erros: state.erros.slice(), log: state.log.slice(),
+      fotoModos: { aberta: fotos.aberta.modo, fechada: fotos.fechada.modo }
     };
     try {
-      var canvas = await gerarProva(reg);
-      var blob = await canvasBlob(canvas);
-      reg.thumb = await miniatura(fotos.fechada);
-      reg.semBipagem = reg.itens.reduce(function (s, i) { return s + semBipagem(i); }, 0);
-      var salvo = { id: reg.id, pedido: reg.pedido, quem: reg.quem, inicio: reg.inicio, fim: reg.fim, treino: reg.treino, itens: reg.itens, erros: reg.erros, semBipagem: reg.semBipagem, thumb: reg.thumb, prova: blob };
-      var okSalvo = await dbPut(salvo).then(function () { return true; }, function () { return false; });
+      var canvas = await gerarProva(reg, { aberta: fotos.aberta.src, fechada: fotos.fechada.src });
+      reg.prova = await canvasBlob(canvas);
+      reg.thumb = await miniatura(fotos.fechada.src);
+      reg.resumo = resumoTexto(reg);
+      reg.tamanho = reg.prova.size + reg.thumb.length;
+      var ok = await dbPut(reg).then(function () { return true; }, function () { return false; });
       if (provaAtual && provaAtual.url) URL.revokeObjectURL(provaAtual.url);
-      provaAtual = { reg: reg, blob: blob, url: URL.createObjectURL(blob) };
-      renderProva(okSalvo);
-      lsSet("cs.andamento", null);
+      provaAtual = { reg: reg, url: URL.createObjectURL(reg.prova) };
+      renderProva(ok);
       irEtapa(4);
-      lsSet("cs.andamento", null);
     } catch (e) {
       $("motivo-prova").textContent = "Não consegui gerar a prova. Tire as fotos de novo.";
     }
     btn.disabled = false;
   });
-
-  function renderProva(okSalvo) {
-    var reg = provaAtual.reg;
-    var html = "";
-    if (reg.treino) html += '<div class="treino-flag">TREINO: não vale como prova</div>';
-    if (reg.semBipagem) html += '<div class="aviso">⚠ ' + contar(reg.semBipagem, "unidade foi conferida", "unidades foram conferidas") + " sem leitura do código. Está marcado na prova.</div>";
-    if (reg.erros.length) html += '<div class="interno"><h3>Registro interno (não vai pro cliente)</h3>' + contar(reg.erros.length, "erro travado", "erros travados") + " antes de fechar: " +
-      esc(reg.erros.map(function (e) { return (e.nome || e.codigo) + (e.tipo === "quantidade" ? " (a mais)" : ""); }).join("; ")) + ".</div>";
-    if (!okSalvo) html += '<div class="erro-campo">Não consegui salvar no histórico deste aparelho. Baixe ou compartilhe a prova agora.</div>';
-    $("prova-resumo").innerHTML = html;
+  function renderProva(ok) {
+    var reg = provaAtual.reg, P = linhasProva(reg), h = "";
+    if (reg.treino) h += '<div class="treino-flag">TREINO — SIMULAÇÃO, NÃO VALE COMO PROVA</div>';
+    if (P.limpo) h += '<div class="aviso" style="border-color:var(--green);background:var(--green-bg)">✓ Tudo bipado. Nenhum erro travado.</div>';
+    P.avisos.forEach(function (a) { h += '<div class="aviso">' + esc(a) + "</div>"; });
+    if (P.erros) h += '<div class="alerta-erro">' + esc(P.erros) + "</div>";
+    if (!ok) h += '<div class="erro-campo">Não consegui salvar no histórico deste aparelho. Baixe ou compartilhe a prova agora.</div>';
+    $("prova-resumo").innerHTML = h;
     $("prova-img").src = provaAtual.url;
-    $("btn-baixar").href = provaAtual.url;
-    $("btn-baixar").setAttribute("download", nomeArquivo(reg));
-    $("btn-whatsapp").href = "https://wa.me/?text=" + encodeURIComponent(resumoCliente(reg));
-    $("share-status").textContent = okSalvo ? "Prova salva no histórico." : "";
+    ligarBaixar($("btn-baixar"), provaAtual.url, nomeArquivo(reg), $("share-status"));
+    $("btn-whatsapp").href = "https://wa.me/?text=" + encodeURIComponent(reg.resumo);
+    $("resumo-txt").textContent = reg.resumo;
+    $("share-status").textContent = ok ? "Prova salva no histórico." : "";
   }
-  function compartilhar(blob, reg, statusEl) {
+  function ligarBaixar(a, url, nome, st) {
+    a.href = url; a.setAttribute("download", nome);
+    a.onclick = function () { st.textContent = "Download pedido ao navegador. Se o arquivo não aparecer em Downloads/Arquivos, toque e segure a imagem acima e escolha Salvar."; };
+  }
+  function compartilhar(blob, reg, st) {
     var arq = null;
     try { arq = new File([blob], nomeArquivo(reg), { type: "image/jpeg" }); } catch (e) {}
-    if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) {
-      navigator.share({ files: [arq], title: "Prova de conferência · " + reg.pedido, text: resumoCliente(reg) })
-        .then(function () { statusEl.textContent = "Prova compartilhada."; })
-        .catch(function (err) { if (!err || err.name !== "AbortError") statusEl.textContent = "Não abriu o compartilhamento. Use Baixar imagem."; });
-    } else statusEl.textContent = "Este aparelho não compartilha imagem direto. Use Baixar imagem ou toque e segure a imagem.";
+    if (arq && navigator.canShare && navigator.share && navigator.canShare({ files: [arq] })) {
+      navigator.share({ files: [arq], title: (reg.treino ? "TREINO · " : "Prova de conferência · ") + reg.pedido, text: reg.resumo })
+        .then(function () { st.textContent = "Compartilhamento enviado."; })
+        .catch(function (err) { st.textContent = err && err.name === "AbortError" ? "Compartilhamento cancelado." : "O compartilhamento falhou. Use ⬇ Baixar imagem."; });
+    } else st.textContent = "Este navegador não compartilha imagem direto. Use ⬇ Baixar imagem e envie pelo app que quiser.";
   }
-  $("btn-compartilhar").addEventListener("click", function () { if (provaAtual) compartilhar(provaAtual.blob, provaAtual.reg, $("share-status")); });
-  $("btn-copiar").addEventListener("click", async function () {
-    if (!provaAtual) return;
-    try { await navigator.clipboard.writeText(resumoCliente(provaAtual.reg)); $("share-status").textContent = "Resumo copiado."; }
-    catch (e) { $("share-status").textContent = "Não consegui copiar. Use o botão do WhatsApp."; }
-  });
-  $("btn-novo").addEventListener("click", function () {
+  function copiar(texto, st) {
+    function fallback() {
+      var ta = document.createElement("textarea"); ta.value = texto; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+      ta.remove();
+      st.textContent = ok ? "Resumo copiado." : "Não consegui copiar. Abra “Ver o resumo em texto” e copie à mão.";
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(function () { st.textContent = "Resumo copiado."; }, fallback);
+    else fallback();
+  }
+  $("btn-compartilhar").addEventListener("click", function () { if (provaAtual) compartilhar(provaAtual.reg.prova, provaAtual.reg, $("share-status")); });
+  $("btn-copiar").addEventListener("click", function () { if (provaAtual) copiar(provaAtual.reg.resumo, $("share-status")); });
+  $("btn-novo").addEventListener("click", function () { if (bloqueado()) return; recomecar(); });
+  function recomecar() {
     state = novoEstado();
     fotos = { aberta: null, fechada: null };
     limparFotosUI(); esconderFeedback();
-    $("in-pedido").value = ""; $("in-itens").value = "";
+    $("in-pedido").value = ""; $("in-itens").value = ""; $("in-quem").value = "";
+    lsSet("cs.andamento", null);
     irEtapa(1);
-  });
+  }
 
-  /* ---------- voltar / cancelar (dois toques) ---------- */
-  function armar(btn, texto, acao) {
-    if (state.travado) return;
-    if (btn.dataset.armado === "1") { delete btn.dataset.armado; btn.textContent = btn.dataset.orig; acao(); return; }
-    btn.dataset.orig = btn.dataset.orig || btn.textContent;
-    btn.dataset.armado = "1"; btn.textContent = texto;
-    setTimeout(function () { if (btn.dataset.armado) { delete btn.dataset.armado; btn.textContent = btn.dataset.orig; } }, 4000);
+  /* cancelar ou corrigir: a conferência vai pro histórico como cancelada, com o registro interno */
+  async function registrarCancelada(motivo) {
+    logar("cancelado", motivo + " por " + state.quem);
+    var reg = {
+      id: state.id, status: "cancelado", pedido: state.pedido, quem: state.quem, inicio: state.inicio, fim: Date.now(),
+      treino: state.exemplo, itens: JSON.parse(JSON.stringify(state.itens)), erros: state.erros.slice(), log: state.log.slice(),
+      fotoModos: {}, prova: null, thumb: "", resumo: "", tamanho: 0
+    };
+    try { await dbPut(reg); } catch (e) {}
   }
   $("btn-voltar-pedido").addEventListener("click", function () {
-    armar(this, "Toque de novo: a conferência recomeça", function () { pararCamera(); state.etapa = 1; lsSet("cs.andamento", null); irEtapa(1); });
+    if (bloqueado()) return;
+    doisToques(this, "Toque de novo: a conferência recomeça do zero", async function () {
+      var itens = state.exemplo ? "" : state.itens.map(function (i) { return (i.codigo ? i.codigo + "; " : "") + i.nome + "; " + i.qtd; }).join("\n");
+      var ped = state.exemplo ? "" : state.pedido, quem = state.quem;
+      await registrarCancelada("Voltou pra corrigir o pedido");
+      recomecar();
+      /* treino nunca volta pro formulário real */
+      $("in-pedido").value = ped; $("in-itens").value = itens; $("in-quem").value = quem;
+      validarSetup();
+    });
   });
   $("btn-cancelar").addEventListener("click", function () {
-    armar(this, "Toque de novo pra cancelar", function () { $("btn-novo").click(); });
+    if (bloqueado()) return;
+    doisToques(this, "Toque de novo pra cancelar", async function () { await registrarCancelada("Conferência cancelada"); recomecar(); });
   });
 
-  /* ================= banco local (IndexedDB) ================= */
+  /* ================= banco local ================= */
   var dbP = null;
   function db() {
     if (dbP) return dbP;
@@ -777,7 +1025,7 @@
   function tx(modo, fn) {
     return db().then(function (d) {
       return new Promise(function (ok, no) {
-        var t = d.transaction("provas", modo), s = t.objectStore("provas"), res = fn(s);
+        var t = d.transaction("provas", modo), res = fn(t.objectStore("provas"));
         t.oncomplete = function () { ok(res && res.result); };
         t.onerror = function () { no(t.error); };
       });
@@ -787,91 +1035,281 @@
   function dbAll() { return tx("readonly", function (s) { return s.getAll(); }); }
   function dbGet(id) { return tx("readonly", function (s) { return s.get(id); }); }
   function dbDel(id) { return tx("readwrite", function (s) { return s.delete(id); }); }
+  function dbClear() { return tx("readwrite", function (s) { return s.clear(); }); }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
+  /* retenção */
+  var retencao = lsGet("cs.retencao", 60);
+  $("sel-retencao").value = String(retencao);
+  $("sel-retencao").addEventListener("change", function () { retencao = parseInt(this.value, 10); lsSet("cs.retencao", retencao); purgar().then(abrirHistorico); });
+  function purgar() {
+    if (!retencao) return Promise.resolve(0);
+    var limite = Date.now() - retencao * 864e5;
+    return dbAll().then(function (l) {
+      var velhos = (l || []).filter(function (r) { return r.fim < limite; });
+      return Promise.all(velhos.map(function (r) { return dbDel(r.id); })).then(function () { return velhos.length; });
+    }, function () { return 0; });
+  }
+
   /* ================= histórico ================= */
-  var histCache = [], histAtual = null;
+  var histCache = [], histAtual = null, filtro = "todos";
   function abrirHistorico() {
     $("hist-detalhe").classList.add("hidden");
     $("hist-lista").classList.remove("hidden");
-    $("in-busca").classList.remove("hidden");
-    dbAll().then(function (lista) {
+    $("hist-busca-box").classList.remove("hidden");
+    $("hist-dados").classList.remove("hidden");
+    purgar().then(function () { return dbAll(); }).then(function (lista) {
       histCache = (lista || []).sort(function (a, b) { return b.fim - a.fim; });
       renderHist();
     }, function () { $("hist-lista").innerHTML = '<div class="vazio">O histórico não está disponível neste navegador.</div>'; });
     try {
       if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) {
-        $("hist-uso").textContent = "Espaço usado: " + (e.usage / 1048576).toFixed(1) + " MB";
+        $("hist-uso").textContent = "Espaço usado no aparelho: " + mb(e.usage) + (retencao ? " · provas com mais de " + retencao + " dias são apagadas sozinhas" : "");
       });
     } catch (e) {}
   }
   function renderHist() {
-    var q = normNome($("in-busca").value);
-    var l = histCache.filter(function (r) { return !q || normNome(r.pedido + " " + (r.quem || "")).indexOf(q) >= 0; });
+    var q = normNome($("in-busca").value), d = $("in-data").value;
+    var l = histCache.filter(function (r) {
+      if (q && normNome(r.pedido + " " + (r.quem || "")).indexOf(q) < 0) return false;
+      if (d && diaLocal(r.fim) !== d) return false;
+      if (filtro === "reais") return !r.treino && r.status === "fechado";
+      if (filtro === "treino") return r.treino;
+      if (filtro === "cancelados") return r.status === "cancelado";
+      return true;
+    });
     $("hist-lista").innerHTML = l.length ? l.map(function (r) {
-      return '<button type="button" class="hist-item" data-hist="' + esc(r.id) + '"><img alt="" src="' + esc(r.thumb || "") + '"><div style="min-width:0">' +
-        '<div class="h1">' + esc(r.pedido) + (r.treino ? '<span class="tag-mini tr">treino</span>' : "") +
-        (r.semBipagem ? '<span class="tag-mini am">⚠ ' + r.semBipagem + " sem bipar</span>" : "") +
+      var c = contagem(r.itens), sem = c.manuais + c.digitados;
+      return '<button type="button" class="hist-item" data-hist="' + esc(r.id) + '">' + (r.thumb ? '<img alt="" src="' + esc(r.thumb) + '">' : '<img alt="">') + '<div style="min-width:0">' +
+        '<div class="h1">' + esc(r.pedido) +
+        (r.treino ? '<span class="tag-mini tr">TREINO</span>' : "") +
+        (r.status === "cancelado" ? '<span class="tag-mini vm">cancelado</span>' : "") +
+        (sem ? '<span class="tag-mini am">⚠ ' + sem + " sem bipar</span>" : "") +
         (r.erros && r.erros.length ? '<span class="tag-mini vm">' + r.erros.length + " travado" + (r.erros.length > 1 ? "s" : "") + "</span>" : "") +
-        '</div><div class="h2">' + esc(dataHora(r.fim)) + (r.quem ? " · " + esc(r.quem) : "") + "</div></div></button>";
+        (r.status === "fechado" && !sem && !(r.erros && r.erros.length) ? '<span class="tag-mini ok">tudo bipado</span>' : "") +
+        '</div><div class="h2">' + esc(dataHora(r.fim)) + " · " + esc(r.quem || "sem nome") + (r.tamanho ? " · " + mb(r.tamanho) : "") + "</div></div></button>";
     }).join("") : '<div class="vazio">' + (histCache.length ? "Nada encontrado." : "Nenhuma prova ainda. Elas aparecem aqui quando você fecha um pedido.") + "</div>";
   }
   $("in-busca").addEventListener("input", renderHist);
+  $("in-data").addEventListener("change", renderHist);
+  $("filtro-tipo").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-filtro]");
+    if (!b) return;
+    filtro = b.getAttribute("data-filtro");
+    document.querySelectorAll("#filtro-tipo .chip").forEach(function (c) { c.classList.toggle("on", c === b); });
+    renderHist();
+  });
   $("hist-lista").addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-hist]");
     if (!b) return;
     dbGet(b.getAttribute("data-hist")).then(function (r) {
       if (!r) return;
       if (histAtual && histAtual.url) URL.revokeObjectURL(histAtual.url);
-      histAtual = { reg: r, url: URL.createObjectURL(r.prova) };
-      $("hist-img").src = histAtual.url;
-      $("btn-hist-baixar").href = histAtual.url;
-      $("btn-hist-baixar").setAttribute("download", nomeArquivo(r));
-      var interno = "<div class=\"interno\"><h3>Registro interno</h3><ul>" +
-        "<li>Início " + esc(dataHora(r.inicio)) + " · fim " + esc(dataHora(r.fim)) + "</li>" +
-        r.itens.map(function (it) { return "<li>" + it.qtd + " × " + esc(it.nome) + ": " + esc(metodosItem(it)) + "</li>"; }).join("") +
-        (r.erros.length ? r.erros.map(function (e) { return "<li style=\"color:var(--red)\">Travou às " + esc(new Date(e.quando).toLocaleTimeString("pt-BR")) + ": " + esc(e.nome || e.codigo) + (e.tipo === "quantidade" ? " (a mais)" : "") + "</li>"; }).join("") : "<li>Nenhum erro travado.</li>") +
+      histAtual = { reg: r, url: r.prova ? URL.createObjectURL(r.prova) : "" };
+      $("hist-img").classList.toggle("hidden", !r.prova);
+      if (r.prova) { $("hist-img").src = histAtual.url; ligarBaixar($("btn-hist-baixar"), histAtual.url, nomeArquivo(r), $("hist-status")); }
+      ["btn-hist-compartilhar", "btn-hist-baixar", "btn-hist-copiar"].forEach(function (id) { $(id).classList.toggle("hidden", !r.prova); });
+      var c = contagem(r.itens);
+      $("hist-interno").innerHTML = '<div class="interno"><h3>' + esc(r.pedido) + (r.treino ? " · TREINO" : "") + (r.status === "cancelado" ? " · CANCELADO" : "") + "</h3><ul>" +
+        "<li>Quem conferiu: <b>" + esc(r.quem || "—") + "</b></li>" +
+        "<li>Início " + esc(dataHora(r.inicio)) + " · fim " + esc(dataHora(r.fim)) + " (" + fuso() + ")</li>" +
+        "<li>Leitura: " + c.bipados + " bipadas · " + c.digitados + " digitadas · " + c.manuais + " sem bipar" + (c.testes ? " · " + c.testes + " simuladas" : "") + "</li>" +
+        r.itens.map(function (it) { return "<li>" + it.conferidos + "/" + it.qtd + " × " + esc(it.nome) + (it.codigo ? " (" + esc(it.codigo) + ")" : "") + ": " + esc(metodosItem(it)) + "</li>"; }).join("") +
+        (r.tamanho ? "<li>Tamanho: " + mb(r.tamanho) + "</li>" : "") +
+        "</ul><h3 style=\"margin-top:12px\">Registro interno</h3><ul>" +
+        (r.log || []).map(function (e) { return '<li' + (e.tipo === "trava" ? ' style="color:var(--red)"' : "") + ">" + esc(hora(e.quando)) + " · " + esc(e.texto) + "</li>"; }).join("") +
         "</ul></div>";
-      $("hist-interno").innerHTML = interno;
       $("hist-status").textContent = "";
-      $("hist-lista").classList.add("hidden"); $("in-busca").classList.add("hidden");
+      $("hist-lista").classList.add("hidden"); $("hist-busca-box").classList.add("hidden"); $("hist-dados").classList.add("hidden");
       $("hist-detalhe").classList.remove("hidden");
       window.scrollTo(0, 0);
     });
   });
   $("btn-hist-voltar").addEventListener("click", abrirHistorico);
-  $("btn-hist-compartilhar").addEventListener("click", function () { if (histAtual) compartilhar(histAtual.reg.prova, histAtual.reg, $("hist-status")); });
+  $("btn-hist-compartilhar").addEventListener("click", function () { if (histAtual && histAtual.reg.prova) compartilhar(histAtual.reg.prova, histAtual.reg, $("hist-status")); });
+  $("btn-hist-copiar").addEventListener("click", function () { if (histAtual) copiar(histAtual.reg.resumo || "", $("hist-status")); });
   $("btn-hist-apagar").addEventListener("click", function () {
-    var btn = this;
-    if (btn.dataset.armado !== "1") {
-      btn.dataset.armado = "1"; btn.textContent = "Toque de novo pra apagar";
-      setTimeout(function () { delete btn.dataset.armado; btn.textContent = "Apagar esta prova"; }, 4000);
-      return;
-    }
-    delete btn.dataset.armado; btn.textContent = "Apagar esta prova";
-    if (histAtual) dbDel(histAtual.reg.id).then(abrirHistorico);
+    doisToques(this, "Toque de novo pra apagar", function () { if (histAtual) dbDel(histAtual.reg.id).then(abrirHistorico); });
+  });
+  $("btn-apagar-hist").addEventListener("click", function () {
+    $("lbl-apagar-codigos").classList.remove("hidden");
+    doisToques(this, "Toque de novo pra apagar TODO o histórico", function () {
+      var cods = $("chk-apagar-codigos").checked;
+      dbClear().then(function () {
+        if (cods) { mapa = {}; mapaTreino = {}; salvarMapa(); }
+        $("chk-apagar-codigos").checked = false; $("lbl-apagar-codigos").classList.add("hidden");
+        abrirHistorico();
+        $("backup-status").textContent = "Histórico apagado." + (cods ? " Códigos aprendidos também." : " Códigos aprendidos mantidos.");
+      });
+    });
   });
 
-  /* ================= códigos ================= */
-  function abrirCodigos() {
-    $("in-mapa").value = Object.keys(mapa).map(function (k) { return k + "; " + (mapa[k].sku || "") + "; " + mapa[k].nome; }).join("\n");
-    $("erro-mapa").classList.add("hidden");
-    $("mapa-status").textContent = contar(Object.keys(mapa).length, "código cadastrado", "códigos cadastrados") + ".";
+  /* ================= backup ================= */
+  function blobParaDataURL(b) { return new Promise(function (ok) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.readAsDataURL(b); }); }
+  function dataURLParaBlob(u) { return fetch(u).then(function (r) { return r.blob(); }); }
+  function baixarArquivo(nome, texto) {
+    var blob = new Blob([texto], { type: "application/json" });
+    var arq = null; try { arq = new File([blob], nome, { type: "application/json" }); } catch (e) {}
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nome;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+    return arq;
   }
-  $("btn-salvar-mapa").addEventListener("click", function () {
-    var novo = {}, erros = [];
+  async function exportar(comHist) {
+    var st = $("backup-status");
+    st.textContent = "Preparando backup…";
+    var dados = { app: "conferencia-separacao", versao: 3, exportadoEm: new Date().toISOString(), codigos: mapa, provas: [] };
+    if (comHist) {
+      var l = await dbAll().catch(function () { return []; });
+      for (var i = 0; i < l.length; i++) {
+        var r = Object.assign({}, l[i]);
+        if (r.prova) r.prova = await blobParaDataURL(r.prova);
+        dados.provas.push(r);
+      }
+    }
+    var nome = (comHist ? "backup-conferencia-" : "codigos-conferencia-") + diaLocal(Date.now()) + ".json";
+    var arq = baixarArquivo(nome, JSON.stringify(dados));
+    st.textContent = "Arquivo " + nome + " (" + contar(Object.keys(mapa).length, "código", "códigos") + (comHist ? ", " + contar(dados.provas.length, "registro", "registros") : "") + ") enviado pro download. Guarde fora do celular (e-mail, Drive).";
+    if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) {
+      var b = document.createElement("button"); b.className = "btn fantasma"; b.type = "button"; b.textContent = "Ou compartilhar o arquivo de backup";
+      b.onclick = function () { navigator.share({ files: [arq], title: nome }).then(function () { st.textContent = "Backup compartilhado."; }, function () {}); b.remove(); };
+      st.appendChild(document.createElement("br")); st.appendChild(b);
+    }
+  }
+  $("btn-backup-tudo").addEventListener("click", function () { exportar(true); });
+  $("btn-backup-codigos").addEventListener("click", function () { exportar(false); });
+  $("in-backup").addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (!f) return;
+    var st = $("backup-status");
+    f.text().then(async function (t) {
+      var d = JSON.parse(t);
+      if (!d || d.app !== "conferencia-separacao") throw new Error("formato");
+      var novos = 0, existentes = histCache.length ? histCache : await dbAll().catch(function () { return []; });
+      var ids = {}; existentes.forEach(function (r) { ids[r.id] = 1; });
+      for (var i = 0; i < (d.provas || []).length; i++) {
+        var r = d.provas[i];
+        if (ids[r.id]) continue;
+        if (r.prova) r.prova = await dataURLParaBlob(r.prova);
+        await dbPut(r); novos++;
+      }
+      st.textContent = contar(novos, "registro restaurado", "registros restaurados") + ".";
+      var linhas = Object.keys(d.codigos || {}).map(function (k) { return { ean: normCod(k), sku: normCod(d.codigos[k].sku), nome: d.codigos[k].nome || d.codigos[k].sku, linha: 0 }; });
+      if (linhas.length) {
+        st.textContent += " Os códigos do backup estão na aba Códigos pra você revisar antes de gravar.";
+        irSecao("codigos");
+        mostrarPrevia(linhas, "backup");
+      } else abrirHistorico();
+    }).catch(function () { st.textContent = "Esse arquivo não é um backup deste app."; });
+  });
+
+  /* ================= aba Códigos ================= */
+  function abrirCodigos() { renderCodigos(); $("previa").innerHTML = ""; }
+  function renderCodigos() {
+    var q = normNome($("in-busca-cod").value);
+    var ks = Object.keys(mapa).filter(function (k) { return !q || normNome(k + " " + mapa[k].sku + " " + mapa[k].nome).indexOf(q) >= 0; }).sort();
+    $("cod-lista").innerHTML = '<p class="hint">' + contar(Object.keys(mapa).length, "código cadastrado", "códigos cadastrados") + ".</p>" + ks.map(function (k) {
+      var m = mapa[k];
+      return '<div class="cod-row"><div class="info"><div class="ean">' + esc(k) + '</div><div class="sk">→ ' + esc(m.sku || "sem SKU") + " · " + esc(m.nome) +
+        (m.quem ? " · por " + esc(m.quem) : "") + "</div></div>" +
+        '<button type="button" data-edit="' + esc(k) + '">Corrigir</button><button type="button" data-del="' + esc(k) + '">Apagar</button></div>';
+    }).join("");
+  }
+  $("in-busca-cod").addEventListener("input", renderCodigos);
+  var editando = "";
+  $("cod-lista").addEventListener("click", function (ev) {
+    var e = ev.target.closest("[data-edit]"), d = ev.target.closest("[data-del]");
+    if (e) {
+      editando = e.getAttribute("data-edit");
+      $("mc-ean").textContent = editando; $("mc-sku").value = mapa[editando].sku || ""; $("mc-nome").value = mapa[editando].nome || "";
+      abrirModal("modal-cod");
+    }
+    if (d) {
+      var k = d.getAttribute("data-del");
+      doisToques(d, "Confirmar", function () { delete mapa[k]; salvarMapa(); renderCodigos(); });
+    }
+  });
+  $("mc-cancelar").addEventListener("click", function () { fecharModal("modal-cod"); });
+  $("mc-ok").addEventListener("click", function () {
+    var sku = normCod($("mc-sku").value), nome = $("mc-nome").value.trim();
+    if (!sku && !nome) return;
+    mapa[editando] = { sku: sku, nome: nome || sku, quando: Date.now(), quem: lsGet("cs.quem", "") + " (correção)" };
+    salvarMapa(); fecharModal("modal-cod"); renderCodigos();
+  });
+
+  /* importação em lote com prévia: válidas, duplicadas, conflitantes */
+  var previa = null;
+  $("btn-previa").addEventListener("click", function () {
+    var linhas = [], invalidas = [];
     $("in-mapa").value.split(/\r?\n/).forEach(function (bruta, i) {
-      var l = bruta.trim();
-      if (!l) return;
+      var l = bruta.trim(); if (!l) return;
       var sep = l.indexOf(";") >= 0 ? ";" : l.indexOf("\t") >= 0 ? "\t" : ",";
       var p = l.split(sep).map(function (s) { return s.trim(); });
-      var cod = normCod(p[0]), sku = normCod(p[1] || ""), nome = p.slice(2).join(", ").trim();
-      if (!cod || (!sku && !nome)) { erros.push("Linha " + (i + 1) + ": precisa do código de barras e do SKU ou nome."); return; }
-      novo[cod] = { sku: sku, nome: nome || sku };
+      var ean = normCod(p[0]), sku = normCod(p[1] || ""), nome = p.slice(2).join(", ").trim();
+      if (!ean || (!sku && !nome)) invalidas.push(i + 1); else linhas.push({ ean: ean, sku: sku, nome: nome || sku, linha: i + 1 });
     });
-    if (erros.length) { $("erro-mapa").textContent = erros.join(" "); $("erro-mapa").classList.remove("hidden"); return; }
-    mapa = novo; salvarMapa(); abrirCodigos();
-    $("mapa-status").textContent = "Salvo. " + $("mapa-status").textContent;
+    mostrarPrevia(linhas, "lote", invalidas);
+  });
+  function mostrarPrevia(linhas, origem, invalidas) {
+    var porEan = {};
+    linhas.forEach(function (r) { (porEan[r.ean] = porEan[r.ean] || []).push(r); });
+    var novas = [], dups = [], conflitos = [];
+    Object.keys(porEan).forEach(function (ean) {
+      var opcoes = [], vistos = {};
+      porEan[ean].forEach(function (r) { var k = r.sku + "|" + normNome(r.nome); if (!vistos[k]) { vistos[k] = 1; opcoes.push(r); } });
+      var atual = mapa[ean];
+      if (atual) {
+        var iguais = opcoes.filter(function (o) { return o.sku === normCod(atual.sku); });
+        if (opcoes.length === iguais.length) { dups.push(ean); return; }
+        conflitos.push({ ean: ean, opcoes: [{ sku: atual.sku, nome: atual.nome, atual: true }].concat(opcoes.filter(function (o) { return o.sku !== normCod(atual.sku); })) });
+        return;
+      }
+      var skus = {}; opcoes.forEach(function (o) { skus[o.sku] = 1; });
+      if (Object.keys(skus).length > 1) conflitos.push({ ean: ean, opcoes: opcoes });
+      else { novas.push(opcoes[0]); if (porEan[ean].length > 1) dups.push(ean); }
+    });
+    previa = { novas: novas, conflitos: conflitos, escolha: {} };
+    var h = '<div class="previa-grupo ok"><h4>✓ ' + contar(novas.length, "código novo válido", "códigos novos válidos") + "</h4>" +
+      novas.slice(0, 50).map(function (r) { return "<div>" + esc(r.ean) + " → " + esc(r.sku) + " · " + esc(r.nome) + "</div>"; }).join("") + (novas.length > 50 ? "<div>…</div>" : "") + "</div>";
+    if (dups.length) h += '<div class="previa-grupo dup"><h4>= ' + contar(dups.length, "duplicado", "duplicados") + " (já iguais, nada muda)</h4>" + esc(dups.slice(0, 30).join(", ")) + "</div>";
+    if (invalidas && invalidas.length) h += '<div class="previa-grupo dup"><h4>Linhas ignoradas (faltando dado)</h4>' + esc(invalidas.join(", ")) + "</div>";
+    if (conflitos.length) h += '<div class="previa-grupo conf"><h4>✕ ' + contar(conflitos.length, "conflito", "conflitos") + ": o mesmo EAN com SKUs diferentes. Escolha um pra cada.</h4>" +
+      conflitos.map(function (c, ci) {
+        return '<div class="conflito"><b>' + esc(c.ean) + "</b>" + c.opcoes.map(function (o, oi) {
+          return '<label><input type="radio" name="cf' + ci + '" data-cf="' + ci + '" data-op="' + oi + '"> ' + esc(o.sku) + " · " + esc(o.nome) + (o.atual ? " (atual)" : "") + "</label>";
+        }).join("") + "</div>";
+      }).join("") + "</div>";
+    h += '<button class="btn preto" id="btn-gravar-previa" type="button" style="margin-top:12px"></button><div class="status-line" id="previa-status"></div>';
+    $("previa").innerHTML = h;
+    atualizarGravar();
+    $("previa").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function atualizarGravar() {
+    var b = $("btn-gravar-previa"); if (!b || !previa) return;
+    var faltam = previa.conflitos.length - Object.keys(previa.escolha).length;
+    b.disabled = faltam > 0 || (!previa.novas.length && !previa.conflitos.length);
+    b.textContent = faltam > 0 ? "Escolha os " + faltam + " conflito(s) pra gravar" : "Gravar " + (previa.novas.length + previa.conflitos.length) + " código(s)";
+  }
+  $("previa").addEventListener("change", function (ev) {
+    var r = ev.target.closest("[data-cf]");
+    if (!r || !previa) return;
+    previa.escolha[r.getAttribute("data-cf")] = parseInt(r.getAttribute("data-op"), 10);
+    atualizarGravar();
+  });
+  $("previa").addEventListener("click", function (ev) {
+    if (ev.target.id !== "btn-gravar-previa" || !previa) return;
+    var quem = lsGet("cs.quem", ""), n = 0;
+    previa.novas.forEach(function (r) { mapa[r.ean] = { sku: r.sku, nome: r.nome, quando: Date.now(), quem: quem + " (lote)" }; n++; });
+    previa.conflitos.forEach(function (c, ci) {
+      var o = c.opcoes[previa.escolha[ci]];
+      if (!o.atual) { mapa[c.ean] = { sku: o.sku, nome: o.nome, quando: Date.now(), quem: quem + " (lote)" }; n++; }
+    });
+    salvarMapa();
+    previa = null;
+    $("in-mapa").value = "";
+    $("previa").innerHTML = '<div class="status-line">' + contar(n, "código gravado", "códigos gravados") + ".</div>";
+    renderCodigos();
   });
 
   /* ================= etiquetas do treino (Code 39) ================= */
@@ -920,22 +1358,40 @@
     if (!etqBlob) { st.textContent = "Ainda preparando. Toque e segure a imagem pra salvar."; return; }
     var f; try { f = new File([etqBlob], "etiquetas-treino.png", { type: "image/png" }); } catch (e) {}
     if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
-      navigator.share({ files: [f], title: "Etiquetas do treino" }).then(function () { st.textContent = "Pronto. Imprima e recorte as 3."; })
-        .catch(function (err) { if (!err || err.name !== "AbortError") st.textContent = "Toque e segure a imagem e escolha Salvar Imagem."; });
-    } else st.textContent = "Toque e segure a imagem e escolha Salvar Imagem, ou use Baixar como arquivo.";
+      navigator.share({ files: [f], title: "Etiquetas do treino" }).then(function () { st.textContent = "Compartilhado. Imprima e recorte as 3."; })
+        .catch(function (err) { st.textContent = err && err.name === "AbortError" ? "Cancelado." : "Toque e segure a imagem e escolha Salvar Imagem."; });
+    } else st.textContent = "Este navegador não compartilha imagem direto. Toque e segure a imagem ou use Baixar como arquivo.";
   });
 
   /* ================= início ================= */
-  $("in-quem").value = lsGet("cs.quem", "");
+  /* formulário sempre limpo ao abrir (inclusive quando o navegador tenta restaurar campos) */
+  function limparForm() { ["in-pedido", "in-itens", "in-quem", "in-codigo", "in-mapa"].forEach(function (id) { $(id).value = ""; }); validarSetup(); }
+  limparForm();
+  window.addEventListener("pageshow", function (e) { if (e.persisted && state.etapa === 1) limparForm(); });
+
   var salvo = lsGet("cs.andamento", null);
   if (salvo && salvo.itens && salvo.itens.length) {
     state = salvo;
-    renderCheck();
-    irEtapa(2);
-    if (!state.travado) mostrarFeedback("ok", "↻ Continuando", "Conferência de " + esc(state.pedido) + " recuperada. Se já tinha tirado fotos, tire de novo.");
+    if (!state.log) state.log = [];
+    if (state.travado) {
+      /* travado: volta direto pra trava, sem opção de descartar */
+      renderCheck(); irEtapa(2);
+    } else {
+      /* mostra a escolha sem mexer no estado salvo: recarregar aqui não perde nada */
+      ["view-setup", "view-check", "view-photo", "view-proof"].forEach(function (id) { $(id).classList.add("hidden"); });
+      $("view-retomar").classList.remove("hidden");
+      var c = totalConf(), t = totalQtd();
+      $("retomar-txt").textContent = (state.exemplo ? "TREINO · " : "") + state.pedido + " · " + c + " de " + t + " conferidos · por " + state.quem + ". Fotos tiradas antes de fechar o app precisam ser tiradas de novo.";
+    }
   } else irEtapa(1);
+  $("btn-retomar").addEventListener("click", function () {
+    logar("retomado", "Conferência retomada depois de reabrir o app");
+    renderCheck(); irEtapa(2);
+  });
+  $("btn-descartar").addEventListener("click", function () {
+    doisToques(this, "Toque de novo pra descartar", async function () { await registrarCancelada("Descartada ao reabrir o app"); recomecar(); });
+  });
+  purgar();
 
-  if ("serviceWorker" in navigator && location.protocol === "https:") {
-    navigator.serviceWorker.register("sw.js").catch(function () {});
-  }
+  if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(function () {});
 })();

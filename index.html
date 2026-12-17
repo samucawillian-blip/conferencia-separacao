@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div id="faixa-treino" class="faixa-treino hidden">TREINO — SIMULAÇÃO, NÃO VALE COMO PROVA</div>
 <div class="wrap">
 
 <header class="top">
@@ -37,58 +38,74 @@
     <div class="step" id="step4">4 · Prova</div>
   </div>
 
+  <!-- conferência em andamento ao reabrir -->
+  <section id="view-retomar" class="card hidden">
+    <h2>Conferência em andamento</h2>
+    <p class="sub" id="retomar-txt"></p>
+    <button class="btn verde big" id="btn-retomar" type="button">Continuar esta conferência</button>
+    <button class="btn fantasma" id="btn-descartar" type="button">Descartar e começar outro pedido</button>
+    <p class="motivo">Descartar fica registrado no histórico como conferência cancelada.</p>
+  </section>
+
   <!-- 1 · pedido -->
   <section id="view-setup" class="card">
     <h2>Qual é o pedido?</h2>
-    <p class="sub">Cole os itens ou use o exemplo pra treinar, sem cadastrar nada.</p>
-    <button class="btn amarelo big" id="btn-exemplo" type="button">▶ Treinar com pedido de exemplo</button>
+    <p class="sub">Cole os itens do pedido real. Pra aprender a usar, faça o treino: ele nunca vira prova.</p>
 
-    <details id="det-etiquetas">
-      <summary>Etiquetas pra imprimir + roteiro do treino (1 minuto)</summary>
-      <div class="inner">
-        <ol>
-          <li>Toque em <b>Treinar com pedido de exemplo</b> e em <b>Bipar com a câmera</b>.</li>
-          <li>Bipe a <b>Camiseta Azul G</b>: a tela inteira fica <b>vermelha e trava</b>.</li>
-          <li>Tire o item da caixa, toque em <b>Tirei da caixa</b> e bipe a <b>Camiseta Preta M</b>: fica verde.</li>
-          <li>Bipe a <b>Meia Branca</b>: é um código de fábrica que o app ainda não conhece. Ele pergunta <b>de qual item é</b>, você responde uma vez e daí em diante ele reconhece sozinho.</li>
-          <li>Tire a foto da caixa <b>aberta</b>, feche, tire a foto da caixa <b>fechada</b> e veja a prova.</li>
-        </ol>
-        <div class="etiquetas" id="etiquetas"></div>
-        <button class="btn fantasma" id="btn-etiquetas" type="button" style="margin-top:12px">Salvar etiquetas (imagem)</button>
-        <div class="etiquetas-salvar hidden" id="etiquetas-salvar">
-          <p>Toque em <b>Compartilhar</b> e escolha <b>Salvar Imagem</b>, ou toque e segure a imagem. Depois imprima e recorte.</p>
-          <img id="etiquetas-img" alt="Etiquetas dos produtos do treino">
-          <button class="btn amarelo" id="btn-etiquetas-compartilhar" type="button">Compartilhar etiquetas</button>
-          <a class="btn fantasma" id="btn-etiquetas-arquivo" download="etiquetas-treino.png" href="#">Baixar como arquivo</a>
-          <div class="status-line" id="etiquetas-status"></div>
-        </div>
-      </div>
-    </details>
-
-    <label class="f" for="in-pedido" style="margin-top:20px">Número ou nome do pedido</label>
-    <input type="text" id="in-pedido" autocomplete="off" placeholder="Ex.: #2087 ou Maria Silva">
-    <label class="f" for="in-quem">Quem está conferindo <span class="opt">(vai na prova)</span></label>
+    <label class="f" for="in-quem">Quem está conferindo <span class="obrig">obrigatório</span></label>
     <input type="text" id="in-quem" autocomplete="off" placeholder="Seu nome">
+    <div class="chips hidden" id="sugestao-quem"></div>
+
+    <label class="f" for="in-pedido">Número ou nome do pedido</label>
+    <input type="text" id="in-pedido" autocomplete="off" placeholder="Ex.: #2087 ou Maria Silva">
     <label class="f" for="in-itens">Itens do pedido</label>
-    <textarea id="in-itens" spellcheck="false" placeholder="CAM-PRETA-M; Camiseta Preta M; 1&#10;MEIA-BRANCA; Meia Branca (par); 2"></textarea>
-    <p class="hint">Uma linha por item: <code>código; nome; quantidade</code>. Vale <code>;</code>, vírgula ou tab. O código pode ser o SKU da sua loja ou o código de barras; se for diferente do que está na embalagem, o app aprende na primeira bipagem.</p>
+    <textarea id="in-itens" autocomplete="off" spellcheck="false" placeholder="SKU; nome; quantidade&#10;CAM-PRETA-M; Camiseta Preta M; 1"></textarea>
+    <p class="hint">Uma linha por item: <code>código; nome; quantidade</code>. Vale <code>;</code>, vírgula ou tab. O código pode ser o SKU da loja ou o EAN; se a embalagem tiver outro código, o app aprende na primeira bipagem, com confirmação.</p>
     <label class="btn fantasma" style="margin-top:12px" for="in-csv">Importar CSV</label>
     <input type="file" id="in-csv" class="escondido" accept=".csv,.txt,text/csv,text/plain">
     <div class="erro-campo hidden" id="erro-setup"></div>
     <button class="btn preto big" id="btn-comecar" type="button" style="margin-top:16px">Começar conferência →</button>
-    <p class="motivo">Sem login. Tudo fica só neste aparelho.</p>
+    <p class="motivo" id="motivo-comecar"></p>
+
+    <div class="treino-box">
+      <h3>Treino</h3>
+      <p>Pedido de exemplo com 3 produtos fictícios. Sai marcado como simulação em todas as telas e na imagem.</p>
+      <button class="btn amarelo" id="btn-exemplo" type="button">▶ Treinar com pedido de exemplo</button>
+      <details id="det-etiquetas">
+        <summary>Etiquetas pra imprimir + roteiro do treino</summary>
+        <div class="inner">
+          <ol>
+            <li>Toque em <b>Treinar</b> e em <b>Bipar com a câmera</b>.</li>
+            <li>Bipe a <b>Camiseta Azul G</b>: a tela fica <b>vermelha e trava</b>.</li>
+            <li>Toque em <b>Tirei o item errado da caixa</b> e bipe a <b>Camiseta Preta M</b> <b>3 vezes</b>, tirando da frente entre uma e outra. Na 4ª, trava como <b>unidade a mais</b>.</li>
+            <li>Bipe a <b>Meia Branca</b> (código de fábrica): o app pergunta de qual item é e pede confirmação do vínculo.</li>
+            <li>Fotografe a caixa <b>aberta</b> e <b>fechada</b> e veja a prova.</li>
+          </ol>
+          <div class="etiquetas" id="etiquetas"></div>
+          <button class="btn fantasma" id="btn-etiquetas" type="button" style="margin-top:12px">Salvar etiquetas (imagem)</button>
+          <div class="etiquetas-salvar hidden" id="etiquetas-salvar">
+            <p>Toque em <b>Compartilhar</b> e escolha <b>Salvar Imagem</b>, ou toque e segure a imagem.</p>
+            <img id="etiquetas-img" alt="Etiquetas dos produtos do treino">
+            <button class="btn amarelo" id="btn-etiquetas-compartilhar" type="button">Compartilhar etiquetas</button>
+            <a class="btn fantasma" id="btn-etiquetas-arquivo" download="etiquetas-treino.png" href="#">Baixar como arquivo</a>
+            <div class="status-line" id="etiquetas-status"></div>
+          </div>
+        </div>
+      </details>
+    </div>
   </section>
 
   <!-- 2 · conferir -->
   <section id="view-check" class="hidden">
     <div class="card">
       <div class="pedido-head">
-        <div><div class="num" id="check-pedido">Pedido</div><div class="quem" id="check-quem"></div></div>
+        <div><div class="num" id="check-pedido">Pedido</div>
+          <div class="quem"><span id="check-quem"></span> <button type="button" class="link-btn" id="btn-trocar-quem">trocar</button></div></div>
         <button class="btn fantasma" id="btn-desfazer" type="button" style="width:auto;min-height:48px;font-size:16px">↩ Desfazer último</button>
       </div>
-      <div class="treino-flag hidden" id="flag-treino">TREINO: esta conferência não vale como prova</div>
       <div class="progresso"><div id="progresso-fill"></div></div>
       <div class="progresso-txt" id="progresso-txt"></div>
+      <div class="aviso forte hidden" id="aviso-manual"></div>
 
       <div class="scanner">
         <button class="btn amarelo big" id="btn-camera" type="button">📷 Bipar com a câmera</button>
@@ -105,11 +122,12 @@
       <details id="det-digitar">
         <summary>A câmera não lê? Digitar o código</summary>
         <div class="inner">
-          <p style="margin:0 0 8px;color:var(--muted)">Digite o código <b>que está na etiqueta do produto</b>, não o do pedido. Na prova fica marcado como <b>digitado</b>.</p>
+          <p style="margin:0 0 8px;color:var(--muted)">Digite o <b>SKU ou EAN que está na etiqueta do produto</b>. Nome do produto não vale. Na prova fica marcado como <b>digitado</b>.</p>
           <div class="manual-row">
-            <input type="text" id="in-codigo" autocomplete="off" autocapitalize="characters" inputmode="text" placeholder="Código da etiqueta" aria-label="Código do produto">
+            <input type="text" id="in-codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="SKU ou EAN" aria-label="Código do produto">
             <button class="btn preto" id="btn-codigo" type="button">Conferir</button>
           </div>
+          <div class="foto-erro hidden" id="erro-codigo"></div>
         </div>
       </details>
 
@@ -117,9 +135,9 @@
         <summary>Sem etiqueta impressa? Simular bipagem (só no treino)</summary>
         <div class="inner">
           <div class="chips">
-            <button class="chip errado" type="button" data-simula="CAM-AZUL-G">Bipar Azul G (errado)</button>
-            <button class="chip certo" type="button" data-simula="CAM-PRETA-M">Bipar Preta M</button>
-            <button class="chip certo" type="button" data-simula="7890000000017">Bipar Meia (código de fábrica)</button>
+            <button class="chip errado" type="button" data-simula="CAM-AZUL-G">Azul G (errado)</button>
+            <button class="chip certo" type="button" data-simula="CAM-PRETA-M">Preta M</button>
+            <button class="chip certo" type="button" data-simula="7890000000017">Meia (código de fábrica)</button>
           </div>
         </div>
       </details>
@@ -141,26 +159,22 @@
   <section id="view-photo" class="hidden">
     <div class="card">
       <h2>Fotos da caixa</h2>
-      <p class="sub">Duas fotos tiradas <b>agora</b>, pela câmera: uma com a caixa <b>aberta</b> mostrando os itens e outra <b>fechada</b>. Data, hora e pedido ficam gravados na imagem.</p>
+      <p class="sub">Duas fotos pela câmera do app: caixa <b>aberta</b> mostrando os itens, depois <b>fechada</b>. Pedido, data e hora ficam gravados na imagem.</p>
       <div class="fotos">
         <div class="foto-slot" id="slot-aberta">
           <h3>1 · Caixa aberta</h3>
           <p>Todos os itens visíveis dentro da caixa.</p>
-          <label class="btn amarelo" for="in-foto-aberta">📷 Fotografar caixa aberta</label>
-          <input type="file" id="in-foto-aberta" class="escondido" accept="image/*" capture="environment">
-          <div class="foto-erro hidden" id="erro-aberta"></div>
+          <button class="btn amarelo" type="button" data-foto="aberta">📷 Fotografar caixa aberta</button>
           <img id="prev-aberta" class="hidden" alt="Caixa aberta">
         </div>
         <div class="foto-slot" id="slot-fechada">
           <h3>2 · Caixa fechada</h3>
           <p>Lacrada, com a etiqueta de envio se já tiver.</p>
-          <label class="btn amarelo" for="in-foto-fechada">📷 Fotografar caixa fechada</label>
-          <input type="file" id="in-foto-fechada" class="escondido" accept="image/*" capture="environment">
-          <div class="foto-erro hidden" id="erro-fechada"></div>
+          <button class="btn amarelo" type="button" data-foto="fechada">📷 Fotografar caixa fechada</button>
           <img id="prev-fechada" class="hidden" alt="Caixa fechada">
         </div>
       </div>
-      <label class="f" for="in-quem-2" style="margin-top:18px">Quem conferiu</label>
+      <label class="f" for="in-quem-2" style="margin-top:18px">Quem conferiu <span class="obrig">obrigatório</span></label>
       <input type="text" id="in-quem-2" autocomplete="off" placeholder="Seu nome">
     </div>
     <div class="sticky-bar ativa">
@@ -174,14 +188,15 @@
   <section id="view-proof" class="hidden">
     <div class="card">
       <h2>Prova pronta</h2>
-      <p class="sub">Salva no histórico deste aparelho. Mande pro cliente ou guarde pra uma reclamação.</p>
+      <p class="sub">Salva no histórico deste aparelho.</p>
       <div id="prova-resumo"></div>
       <img id="prova-img" class="prova-img" alt="Imagem da prova de conferência">
-      <button class="btn amarelo big" id="btn-compartilhar" type="button" style="margin-top:14px">Compartilhar prova</button>
+      <button class="btn amarelo big" id="btn-compartilhar" type="button" style="margin-top:14px">Compartilhar imagem da prova</button>
       <a class="btn fantasma" id="btn-baixar" href="#" download="prova.jpg">⬇ Baixar imagem</a>
       <a class="btn fantasma" id="btn-whatsapp" href="#" target="_blank" rel="noopener">Enviar resumo no WhatsApp</a>
       <button class="btn fantasma" id="btn-copiar" type="button">Copiar resumo em texto</button>
       <div class="status-line" id="share-status"></div>
+      <details><summary>Ver o resumo em texto</summary><div class="inner"><pre class="resumo" id="resumo-txt"></pre></div></details>
     </div>
     <button class="btn preto big" id="btn-novo" type="button" style="margin-top:16px">Conferir próximo pedido →</button>
   </section>
@@ -190,67 +205,186 @@
 <!-- ================= HISTÓRICO ================= -->
 <section id="view-historico" class="card hidden">
   <h2>Histórico</h2>
-  <p class="sub">Provas salvas neste aparelho. Busque pelo número do pedido.</p>
-  <input type="text" id="in-busca" class="busca" autocomplete="off" placeholder="Buscar pedido ou nome" aria-label="Buscar no histórico">
-  <div id="hist-uso" class="hint"></div>
+  <div id="hist-busca-box">
+    <p class="sub">Provas salvas neste aparelho.</p>
+    <div class="row2">
+      <input type="text" id="in-busca" autocomplete="off" placeholder="Nº do pedido ou nome" aria-label="Buscar pedido">
+      <input type="date" id="in-data" aria-label="Filtrar por data">
+    </div>
+    <div class="chips" id="filtro-tipo">
+      <button type="button" class="chip on" data-filtro="todos">Todos</button>
+      <button type="button" class="chip" data-filtro="reais">Pedidos reais</button>
+      <button type="button" class="chip" data-filtro="treino">Treino</button>
+      <button type="button" class="chip" data-filtro="cancelados">Cancelados</button>
+    </div>
+    <div id="hist-uso" class="hint"></div>
+  </div>
   <div id="hist-lista"></div>
   <div id="hist-detalhe" class="hidden">
     <button class="btn fantasma" id="btn-hist-voltar" type="button" style="margin-top:14px">← Voltar pra lista</button>
     <img id="hist-img" class="prova-img" alt="Prova salva">
     <div id="hist-interno"></div>
-    <button class="btn amarelo" id="btn-hist-compartilhar" type="button" style="margin-top:14px">Compartilhar prova</button>
+    <button class="btn amarelo" id="btn-hist-compartilhar" type="button" style="margin-top:14px">Compartilhar imagem</button>
     <a class="btn fantasma" id="btn-hist-baixar" href="#" download="prova.jpg">⬇ Baixar imagem</a>
-    <button class="btn fantasma" id="btn-hist-apagar" type="button">Apagar esta prova</button>
+    <button class="btn fantasma" id="btn-hist-copiar" type="button">Copiar resumo em texto</button>
+    <button class="btn fantasma" id="btn-hist-apagar" type="button">Apagar este registro</button>
     <div class="status-line" id="hist-status"></div>
+  </div>
+
+  <div class="bloco" id="hist-dados">
+    <h3>Seus dados e backup</h3>
+    <div class="aviso">Tudo fica <b>só neste navegador</b>. Se limpar os dados do navegador, desinstalar o app ou trocar de celular, <b>o histórico e os códigos aprendidos somem</b>. Faça backup toda semana.</div>
+    <label class="f" for="sel-retencao">Apagar provas automaticamente depois de</label>
+    <select id="sel-retencao">
+      <option value="30">30 dias</option>
+      <option value="60">60 dias</option>
+      <option value="90">90 dias</option>
+      <option value="0">Nunca (cuidado com o espaço)</option>
+    </select>
+    <p class="hint">Marketplaces costumam aceitar reclamação por algumas semanas depois da entrega. Guarde pelo menos esse prazo.</p>
+    <button class="btn preto" id="btn-backup-tudo" type="button" style="margin-top:14px">⬇ Backup completo (histórico + códigos)</button>
+    <button class="btn fantasma" id="btn-backup-codigos" type="button">⬇ Backup só dos códigos</button>
+    <label class="btn fantasma" for="in-backup" style="margin-top:12px">⬆ Restaurar backup</label>
+    <input type="file" id="in-backup" class="escondido" accept=".json,application/json">
+    <div class="status-line" id="backup-status"></div>
+    <button class="btn fantasma perigo" id="btn-apagar-hist" type="button" style="margin-top:18px">Apagar todo o histórico</button>
+    <label class="check-linha hidden" id="lbl-apagar-codigos"><input type="checkbox" id="chk-apagar-codigos"> Apagar também os códigos aprendidos</label>
   </div>
 </section>
 
 <!-- ================= CÓDIGOS ================= -->
 <section id="view-codigos" class="card hidden">
   <h2>Códigos de barras</h2>
-  <p class="sub">Liga o código de barras da embalagem (EAN) ao SKU ou nome do seu pedido. O app preenche sozinho quando você vincula na conferência; aqui você revisa, corrige ou cola em lote.</p>
-  <label class="f" for="in-mapa">Uma linha por produto: <code>código de barras; SKU; nome</code></label>
-  <textarea id="in-mapa" spellcheck="false" placeholder="7891234567895; CAM-PRETA-M; Camiseta Preta M"></textarea>
-  <div class="erro-campo hidden" id="erro-mapa"></div>
-  <button class="btn preto" id="btn-salvar-mapa" type="button" style="margin-top:14px">Salvar códigos</button>
-  <div class="status-line" id="mapa-status"></div>
+  <p class="sub">Liga o código da embalagem (EAN) ao SKU do seu pedido. Corrigir ou apagar não muda provas já geradas.</p>
+  <input type="text" id="in-busca-cod" autocomplete="off" placeholder="Buscar EAN, SKU ou nome" aria-label="Buscar código">
+  <div id="cod-lista"></div>
+
+  <div class="bloco">
+    <h3>Cadastrar em lote</h3>
+    <label class="f" for="in-mapa">Uma linha por produto: <code>EAN; SKU; nome</code></label>
+    <textarea id="in-mapa" spellcheck="false" autocomplete="off" placeholder="7891234567895; CAM-PRETA-M; Camiseta Preta M"></textarea>
+    <button class="btn preto" id="btn-previa" type="button" style="margin-top:12px">Ver prévia antes de gravar</button>
+    <div id="previa"></div>
+  </div>
 </section>
 
-<p class="rodape">Funciona sem internet depois do primeiro acesso. Os dados ficam só neste aparelho.</p>
+<p class="rodape">Funciona sem internet depois do primeiro acesso.</p>
 </div>
 
 <!-- trava (tela cheia) -->
 <div id="trava" class="hidden" role="alertdialog" aria-live="assertive" aria-labelledby="trava-t">
   <div class="t" id="trava-t">✕ Item errado</div>
-  <div class="bipou"><small>Você bipou</small><span id="trava-bipou"></span></div>
-  <button class="btn big" id="btn-tirei" type="button">Tirei da caixa</button>
+  <button class="btn big" id="btn-tirei" type="button">Tirei o item errado da caixa</button>
+  <div class="bipou"><small>Você bipou</small><span id="trava-nome"></span><span class="sku" id="trava-sku"></span><span class="extra" id="trava-extra"></span></div>
   <details><summary>O que o pedido espera</summary><div class="inner" id="trava-espera"></div></details>
-  <div class="lixo">A conferência fica travada até você tirar o item da caixa. Recarregar a página não destrava.</div>
+  <div class="lixo">Travado até tirar o item da caixa. Recarregar, voltar ou trocar de aba não destrava.</div>
 </div>
 
-<!-- modal: código novo -->
+<!-- modal: código novo (2 telas) -->
 <div id="modal-vinculo" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mv-t">
   <div class="caixa-m">
-    <h2 id="mv-t">Código novo</h2>
-    <p>O app ainda não conhece este código. <b>Olhe o produto na sua mão:</b> ele é qual destes itens?</p>
-    <div class="cod-grande" id="mv-codigo"></div>
-    <div id="mv-opcoes"></div>
-    <button class="btn vermelho" id="mv-nenhum" type="button" style="margin-top:14px">Não é nenhum deles: item errado</button>
-    <p style="margin-top:10px;font-size:15px">Se escolher um item, o app guarda o vínculo e reconhece esse código sozinho daqui pra frente. Na prova fica marcado como <b>vinculado agora</b>.</p>
+    <div id="mv-passo1">
+      <h2 id="mv-t">Código novo</h2>
+      <p>O app ainda não conhece este código. <b>Olhe o produto na sua mão:</b> ele é qual destes itens?</p>
+      <div class="cod-grande" id="mv-codigo"></div>
+      <div id="mv-opcoes"></div>
+      <button class="btn vermelho" id="mv-nenhum" type="button" style="margin-top:14px">Não é nenhum deles: item errado</button>
+    </div>
+    <div id="mv-passo2" class="hidden">
+      <h2>Confirmar vínculo</h2>
+      <dl class="vinc">
+        <dt>Código lido</dt><dd id="mv2-cod"></dd>
+        <dt>SKU</dt><dd id="mv2-sku"></dd>
+        <dt>Produto</dt><dd id="mv2-nome"></dd>
+      </dl>
+      <div class="aviso forte">Este vínculo vale para os próximos pedidos. Se estiver errado, todo pedido futuro pode conferir o produto errado.</div>
+      <button class="btn verde big" id="mv-confirmar" type="button" style="margin-top:14px">Confirmar vínculo</button>
+      <button class="btn fantasma" id="mv-voltar" type="button">Voltar e escolher outro item</button>
+    </div>
   </div>
 </div>
 
-<!-- modal: confirmação sem bipar -->
+<!-- modal: confirmação sem bipar (2 telas) -->
 <div id="modal-manual" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mm-t">
   <div class="caixa-m">
-    <h2 id="mm-t">Confirmar sem bipar</h2>
-    <p id="mm-item"></p>
-    <p style="margin-bottom:4px"><b>Por que não deu pra bipar?</b></p>
-    <div id="mm-motivos"></div>
-    <div class="aviso" style="margin-top:14px">Vai aparecer na prova como <b>conferido sem bipagem</b>, com o motivo.</div>
+    <div id="mm-passo1">
+      <h2 id="mm-t">Confirmar sem bipar</h2>
+      <p id="mm-item"></p>
+      <p style="margin-bottom:4px"><b>Por que não deu pra bipar?</b></p>
+      <div id="mm-motivos"></div>
+      <textarea id="mm-obs" class="hidden" placeholder="Explique o que aconteceu" aria-label="Observação"></textarea>
+      <div class="row2" style="margin-top:14px">
+        <button class="btn fantasma" id="mm-cancelar" type="button">Cancelar</button>
+        <button class="btn preto" id="mm-continuar" type="button" disabled>Continuar</button>
+      </div>
+    </div>
+    <div id="mm-passo2" class="hidden">
+      <h2>Tem certeza?</h2>
+      <dl class="vinc">
+        <dt>Produto</dt><dd id="mm2-nome"></dd>
+        <dt>SKU</dt><dd id="mm2-sku"></dd>
+        <dt>Motivo</dt><dd id="mm2-motivo"></dd>
+      </dl>
+      <div class="aviso forte">Vai na prova e no resumo como <b>conferido sem bipar</b>, com esse motivo.</div>
+      <button class="btn preto big" id="mm-ok" type="button" style="margin-top:14px">Confirmar sem bipar</button>
+      <button class="btn fantasma" id="mm-voltar" type="button">Voltar</button>
+    </div>
+  </div>
+</div>
+
+<!-- modal: trocar quem confere -->
+<div id="modal-quem" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mq-t">
+  <div class="caixa-m">
+    <h2 id="mq-t">Trocar quem confere</h2>
+    <p>A troca fica registrada no histórico interno.</p>
+    <input type="text" id="mq-nome" autocomplete="off" placeholder="Nome de quem assume" aria-label="Nome">
     <div class="row2" style="margin-top:14px">
-      <button class="btn fantasma" id="mm-cancelar" type="button">Cancelar</button>
-      <button class="btn preto" id="mm-ok" type="button" disabled>Confirmar</button>
+      <button class="btn fantasma" id="mq-cancelar" type="button">Cancelar</button>
+      <button class="btn preto" id="mq-ok" type="button">Trocar</button>
+    </div>
+  </div>
+</div>
+
+<!-- modal: editar código -->
+<div id="modal-cod" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mc-t">
+  <div class="caixa-m">
+    <h2 id="mc-t">Corrigir vínculo</h2>
+    <div class="cod-grande" id="mc-ean"></div>
+    <label class="f" for="mc-sku">SKU</label>
+    <input type="text" id="mc-sku" autocomplete="off" autocapitalize="characters">
+    <label class="f" for="mc-nome">Nome do produto</label>
+    <input type="text" id="mc-nome" autocomplete="off">
+    <p class="hint">Provas já geradas não mudam.</p>
+    <div class="row2" style="margin-top:14px">
+      <button class="btn fantasma" id="mc-cancelar" type="button">Cancelar</button>
+      <button class="btn preto" id="mc-ok" type="button">Salvar correção</button>
+    </div>
+  </div>
+</div>
+
+<!-- modal: explicação antes da permissão de câmera -->
+<div id="modal-permissao" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mp-t">
+  <div class="caixa-m">
+    <h2 id="mp-t">Usar a câmera</h2>
+    <p>O app usa a câmera pra <b>ler o código de barras</b> e <b>fotografar a caixa</b>. Nada sai do aparelho. Na próxima tela, toque em <b>Permitir</b>.</p>
+    <div class="row2" style="margin-top:14px">
+      <button class="btn fantasma" id="mp-cancelar" type="button">Agora não</button>
+      <button class="btn amarelo" id="mp-ok" type="button">Continuar</button>
+    </div>
+  </div>
+</div>
+
+<!-- câmera de foto (dentro do app) -->
+<div id="cam-foto" class="camfoto hidden" role="dialog" aria-modal="true" aria-labelledby="cf-t">
+  <div class="cf-topo"><span id="cf-t">Caixa aberta</span><button type="button" id="cf-fechar" class="link-btn claro">Cancelar</button></div>
+  <video id="cf-video" playsinline muted></video>
+  <div class="cf-base">
+    <div class="cf-status" id="cf-status"></div>
+    <button type="button" id="cf-disparar" class="disparo" aria-label="Tirar foto"></button>
+    <div id="cf-fallback" class="hidden">
+      <p>A câmera do app não abriu neste aparelho. Você pode enviar uma foto, mas a prova vai dizer <b>“foto enviada”</b>, não “tirada no app”.</p>
+      <label class="btn amarelo" for="in-foto-arquivo">Enviar foto</label>
+      <input type="file" id="in-foto-arquivo" class="escondido" accept="image/*" capture="environment">
     </div>
   </div>
 </div>

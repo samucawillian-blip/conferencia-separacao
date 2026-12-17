@@ -1,5 +1,5 @@
 /* cache pra funcionar sem internet no galpão */
-var CACHE = "conferencia-v2-1";
+var CACHE = "conferencia-v3-1";
 var ARQUIVOS = ["./", "index.html", "styles.css", "app.js", "vendor/zxing.min.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ARQUIVOS); }).then(function () { return self.skipWaiting(); }));
