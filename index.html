@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Conferência de Separação</title>
+<meta name="description" content="Confira cada pedido bipando item por item no celular. Item errado trava a conferência; a prova sai com foto da caixa aberta e fechada.">
+<meta name="theme-color" content="#15191b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700;800&family=Barlow+Semi+Condensed:wght@700;800&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="kicker">Conferência de separação</div>
+  <h1>Nada sai sem conferir</h1>
+  <p>Bipe item por item, trave o erro antes de fechar a caixa e guarde a foto como prova. <strong>Só com o celular.</strong></p>
+  <nav class="topnav" aria-label="Seções">
+    <button type="button" id="nav-conferir" class="on">Conferir</button>
+    <button type="button" id="nav-historico">Histórico</button>
+    <button type="button" id="nav-codigos">Códigos</button>
+  </nav>
+</header>
+
+<!-- ================= FLUXO DE CONFERÊNCIA ================= -->
+<div id="fluxo">
+  <div class="steps" aria-label="Etapas">
+    <div class="step on" id="step1">1 · Pedido</div>
+    <div class="step" id="step2">2 · Conferir</div>
+    <div class="step" id="step3">3 · Fotos</div>
+    <div class="step" id="step4">4 · Prova</div>
+  </div>
+
+  <!-- 1 · pedido -->
+  <section id="view-setup" class="card">
+    <h2>Qual é o pedido?</h2>
+    <p class="sub">Cole os itens ou use o exemplo pra treinar, sem cadastrar nada.</p>
+    <button class="btn amarelo big" id="btn-exemplo" type="button">▶ Treinar com pedido de exemplo</button>
+
+    <details id="det-etiquetas">
+      <summary>Etiquetas pra imprimir + roteiro do treino (1 minuto)</summary>
+      <div class="inner">
+        <ol>
+          <li>Toque em <b>Treinar com pedido de exemplo</b> e em <b>Bipar com a câmera</b>.</li>
+          <li>Bipe a <b>Camiseta Azul G</b>: a tela inteira fica <b>vermelha e trava</b>.</li>
+          <li>Tire o item da caixa, toque em <b>Tirei da caixa</b> e bipe a <b>Camiseta Preta M</b>: fica verde.</li>
+          <li>Bipe a <b>Meia Branca</b>: é um código de fábrica que o app ainda não conhece. Ele pergunta <b>de qual item é</b>, você responde uma vez e daí em diante ele reconhece sozinho.</li>
+          <li>Tire a foto da caixa <b>aberta</b>, feche, tire a foto da caixa <b>fechada</b> e veja a prova.</li>
+        </ol>
+        <div class="etiquetas" id="etiquetas"></div>
+        <button class="btn fantasma" id="btn-etiquetas" type="button" style="margin-top:12px">Salvar etiquetas (imagem)</button>
+        <div class="etiquetas-salvar hidden" id="etiquetas-salvar">
+          <p>Toque em <b>Compartilhar</b> e escolha <b>Salvar Imagem</b>, ou toque e segure a imagem. Depois imprima e recorte.</p>
+          <img id="etiquetas-img" alt="Etiquetas dos produtos do treino">
+          <button class="btn amarelo" id="btn-etiquetas-compartilhar" type="button">Compartilhar etiquetas</button>
+          <a class="btn fantasma" id="btn-etiquetas-arquivo" download="etiquetas-treino.png" href="#">Baixar como arquivo</a>
+          <div class="status-line" id="etiquetas-status"></div>
+        </div>
+      </div>
+    </details>
+
+    <label class="f" for="in-pedido" style="margin-top:20px">Número ou nome do pedido</label>
+    <input type="text" id="in-pedido" autocomplete="off" placeholder="Ex.: #2087 ou Maria Silva">
+    <label class="f" for="in-quem">Quem está conferindo <span class="opt">(vai na prova)</span></label>
+    <input type="text" id="in-quem" autocomplete="off" placeholder="Seu nome">
+    <label class="f" for="in-itens">Itens do pedido</label>
+    <textarea id="in-itens" spellcheck="false" placeholder="CAM-PRETA-M; Camiseta Preta M; 1&#10;MEIA-BRANCA; Meia Branca (par); 2"></textarea>
+    <p class="hint">Uma linha por item: <code>código; nome; quantidade</code>. Vale <code>;</code>, vírgula ou tab. O código pode ser o SKU da sua loja ou o código de barras; se for diferente do que está na embalagem, o app aprende na primeira bipagem.</p>
+    <label class="btn fantasma" style="margin-top:12px" for="in-csv">Importar CSV</label>
+    <input type="file" id="in-csv" class="escondido" accept=".csv,.txt,text/csv,text/plain">
+    <div class="erro-campo hidden" id="erro-setup"></div>
+    <button class="btn preto big" id="btn-comecar" type="button" style="margin-top:16px">Começar conferência →</button>
+    <p class="motivo">Sem login. Tudo fica só neste aparelho.</p>
+  </section>
+
+  <!-- 2 · conferir -->
+  <section id="view-check" class="hidden">
+    <div class="card">
+      <div class="pedido-head">
+        <div><div class="num" id="check-pedido">Pedido</div><div class="quem" id="check-quem"></div></div>
+        <button class="btn fantasma" id="btn-desfazer" type="button" style="width:auto;min-height:48px;font-size:16px">↩ Desfazer último</button>
+      </div>
+      <div class="treino-flag hidden" id="flag-treino">TREINO: esta conferência não vale como prova</div>
+      <div class="progresso"><div id="progresso-fill"></div></div>
+      <div class="progresso-txt" id="progresso-txt"></div>
+
+      <div class="scanner">
+        <button class="btn amarelo big" id="btn-camera" type="button">📷 Bipar com a câmera</button>
+        <div class="video-box hidden" id="video-box" style="margin-top:12px">
+          <video id="video" playsinline muted></video>
+          <div class="mira"></div>
+          <div class="video-feedback hidden" id="video-feedback"></div>
+        </div>
+        <p class="status hidden" id="camera-status"></p>
+      </div>
+
+      <div id="feedback" class="hidden"></div>
+
+      <details id="det-digitar">
+        <summary>A câmera não lê? Digitar o código</summary>
+        <div class="inner">
+          <p style="margin:0 0 8px;color:var(--muted)">Digite o código <b>que está na etiqueta do produto</b>, não o do pedido. Na prova fica marcado como <b>digitado</b>.</p>
+          <div class="manual-row">
+            <input type="text" id="in-codigo" autocomplete="off" autocapitalize="characters" inputmode="text" placeholder="Código da etiqueta" aria-label="Código do produto">
+            <button class="btn preto" id="btn-codigo" type="button">Conferir</button>
+          </div>
+        </div>
+      </details>
+
+      <details id="simulacao" class="hidden">
+        <summary>Sem etiqueta impressa? Simular bipagem (só no treino)</summary>
+        <div class="inner">
+          <div class="chips">
+            <button class="chip errado" type="button" data-simula="CAM-AZUL-G">Bipar Azul G (errado)</button>
+            <button class="chip certo" type="button" data-simula="CAM-PRETA-M">Bipar Preta M</button>
+            <button class="chip certo" type="button" data-simula="7890000000017">Bipar Meia (código de fábrica)</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div id="lista-itens"></div>
+
+    <div class="sticky-bar" id="sticky-bar">
+      <button class="btn verde big" id="btn-foto" type="button" disabled>Fotos da caixa →</button>
+      <p class="motivo" id="motivo-foto"></p>
+    </div>
+    <div class="row2" style="margin-top:16px">
+      <button class="btn fantasma" id="btn-voltar-pedido" type="button">Corrigir o pedido</button>
+      <button class="btn fantasma" id="btn-cancelar" type="button">Cancelar conferência</button>
+    </div>
+  </section>
+
+  <!-- 3 · fotos -->
+  <section id="view-photo" class="hidden">
+    <div class="card">
+      <h2>Fotos da caixa</h2>
+      <p class="sub">Duas fotos tiradas <b>agora</b>, pela câmera: uma com a caixa <b>aberta</b> mostrando os itens e outra <b>fechada</b>. Data, hora e pedido ficam gravados na imagem.</p>
+      <div class="fotos">
+        <div class="foto-slot" id="slot-aberta">
+          <h3>1 · Caixa aberta</h3>
+          <p>Todos os itens visíveis dentro da caixa.</p>
+          <label class="btn amarelo" for="in-foto-aberta">📷 Fotografar caixa aberta</label>
+          <input type="file" id="in-foto-aberta" class="escondido" accept="image/*" capture="environment">
+          <div class="foto-erro hidden" id="erro-aberta"></div>
+          <img id="prev-aberta" class="hidden" alt="Caixa aberta">
+        </div>
+        <div class="foto-slot" id="slot-fechada">
+          <h3>2 · Caixa fechada</h3>
+          <p>Lacrada, com a etiqueta de envio se já tiver.</p>
+          <label class="btn amarelo" for="in-foto-fechada">📷 Fotografar caixa fechada</label>
+          <input type="file" id="in-foto-fechada" class="escondido" accept="image/*" capture="environment">
+          <div class="foto-erro hidden" id="erro-fechada"></div>
+          <img id="prev-fechada" class="hidden" alt="Caixa fechada">
+        </div>
+      </div>
+      <label class="f" for="in-quem-2" style="margin-top:18px">Quem conferiu</label>
+      <input type="text" id="in-quem-2" autocomplete="off" placeholder="Seu nome">
+    </div>
+    <div class="sticky-bar ativa">
+      <button class="btn verde big" id="btn-prova" type="button" disabled>Fechar pedido e gerar prova ✓</button>
+      <p class="motivo" id="motivo-prova"></p>
+    </div>
+    <button class="btn fantasma" id="btn-voltar-check" type="button" style="margin-top:14px">← Voltar pra conferência</button>
+  </section>
+
+  <!-- 4 · prova -->
+  <section id="view-proof" class="hidden">
+    <div class="card">
+      <h2>Prova pronta</h2>
+      <p class="sub">Salva no histórico deste aparelho. Mande pro cliente ou guarde pra uma reclamação.</p>
+      <div id="prova-resumo"></div>
+      <img id="prova-img" class="prova-img" alt="Imagem da prova de conferência">
+      <button class="btn amarelo big" id="btn-compartilhar" type="button" style="margin-top:14px">Compartilhar prova</button>
+      <a class="btn fantasma" id="btn-baixar" href="#" download="prova.jpg">⬇ Baixar imagem</a>
+      <a class="btn fantasma" id="btn-whatsapp" href="#" target="_blank" rel="noopener">Enviar resumo no WhatsApp</a>
+      <button class="btn fantasma" id="btn-copiar" type="button">Copiar resumo em texto</button>
+      <div class="status-line" id="share-status"></div>
+    </div>
+    <button class="btn preto big" id="btn-novo" type="button" style="margin-top:16px">Conferir próximo pedido →</button>
+  </section>
+</div>
+
+<!-- ================= HISTÓRICO ================= -->
+<section id="view-historico" class="card hidden">
+  <h2>Histórico</h2>
+  <p class="sub">Provas salvas neste aparelho. Busque pelo número do pedido.</p>
+  <input type="text" id="in-busca" class="busca" autocomplete="off" placeholder="Buscar pedido ou nome" aria-label="Buscar no histórico">
+  <div id="hist-uso" class="hint"></div>
+  <div id="hist-lista"></div>
+  <div id="hist-detalhe" class="hidden">
+    <button class="btn fantasma" id="btn-hist-voltar" type="button" style="margin-top:14px">← Voltar pra lista</button>
+    <img id="hist-img" class="prova-img" alt="Prova salva">
+    <div id="hist-interno"></div>
+    <button class="btn amarelo" id="btn-hist-compartilhar" type="button" style="margin-top:14px">Compartilhar prova</button>
+    <a class="btn fantasma" id="btn-hist-baixar" href="#" download="prova.jpg">⬇ Baixar imagem</a>
+    <button class="btn fantasma" id="btn-hist-apagar" type="button">Apagar esta prova</button>
+    <div class="status-line" id="hist-status"></div>
+  </div>
+</section>
+
+<!-- ================= CÓDIGOS ================= -->
+<section id="view-codigos" class="card hidden">
+  <h2>Códigos de barras</h2>
+  <p class="sub">Liga o código de barras da embalagem (EAN) ao SKU ou nome do seu pedido. O app preenche sozinho quando você vincula na conferência; aqui você revisa, corrige ou cola em lote.</p>
+  <label class="f" for="in-mapa">Uma linha por produto: <code>código de barras; SKU; nome</code></label>
+  <textarea id="in-mapa" spellcheck="false" placeholder="7891234567895; CAM-PRETA-M; Camiseta Preta M"></textarea>
+  <div class="erro-campo hidden" id="erro-mapa"></div>
+  <button class="btn preto" id="btn-salvar-mapa" type="button" style="margin-top:14px">Salvar códigos</button>
+  <div class="status-line" id="mapa-status"></div>
+</section>
+
+<p class="rodape">Funciona sem internet depois do primeiro acesso. Os dados ficam só neste aparelho.</p>
+</div>
+
+<!-- trava (tela cheia) -->
+<div id="trava" class="hidden" role="alertdialog" aria-live="assertive" aria-labelledby="trava-t">
+  <div class="t" id="trava-t">✕ Item errado</div>
+  <div class="bipou"><small>Você bipou</small><span id="trava-bipou"></span></div>
+  <button class="btn big" id="btn-tirei" type="button">Tirei da caixa</button>
+  <details><summary>O que o pedido espera</summary><div class="inner" id="trava-espera"></div></details>
+  <div class="lixo">A conferência fica travada até você tirar o item da caixa. Recarregar a página não destrava.</div>
+</div>
+
+<!-- modal: código novo -->
+<div id="modal-vinculo" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mv-t">
+  <div class="caixa-m">
+    <h2 id="mv-t">Código novo</h2>
+    <p>O app ainda não conhece este código. <b>Olhe o produto na sua mão:</b> ele é qual destes itens?</p>
+    <div class="cod-grande" id="mv-codigo"></div>
+    <div id="mv-opcoes"></div>
+    <button class="btn vermelho" id="mv-nenhum" type="button" style="margin-top:14px">Não é nenhum deles: item errado</button>
+    <p style="margin-top:10px;font-size:15px">Se escolher um item, o app guarda o vínculo e reconhece esse código sozinho daqui pra frente. Na prova fica marcado como <b>vinculado agora</b>.</p>
+  </div>
+</div>
+
+<!-- modal: confirmação sem bipar -->
+<div id="modal-manual" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mm-t">
+  <div class="caixa-m">
+    <h2 id="mm-t">Confirmar sem bipar</h2>
+    <p id="mm-item"></p>
+    <p style="margin-bottom:4px"><b>Por que não deu pra bipar?</b></p>
+    <div id="mm-motivos"></div>
+    <div class="aviso" style="margin-top:14px">Vai aparecer na prova como <b>conferido sem bipagem</b>, com o motivo.</div>
+    <div class="row2" style="margin-top:14px">
+      <button class="btn fantasma" id="mm-cancelar" type="button">Cancelar</button>
+      <button class="btn preto" id="mm-ok" type="button" disabled>Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/zxing.min.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
