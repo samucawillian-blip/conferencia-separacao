@@ -117,6 +117,7 @@
     if (s !== "conferir") { pararCamera(); soltarTela(); }
     else if (state.etapa === 2) manterTela();
     if (s === "conferir" && state.etapa === 1) validarSetup();
+    atualizarTitulo();
     atualizarTreino();
     if (s === "historico") abrirHistorico();
     if (s === "codigos") abrirCodigos();
@@ -134,9 +135,16 @@
     for (var i = 1; i <= 4; i++) $("step" + i).className = "step" + (i === n ? " on" : (i < n ? " done" : ""));
     if (n !== 2) { pararCamera(); soltarTela(); } else manterTela();
     if (n === 1) validarSetup();
+    atualizarTitulo();
     atualizarTreino();
     persistir();
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function atualizarTitulo(t) {
+    var tt = t || (secaoAtual === "historico" ? "Histórico" : secaoAtual === "codigos" ? "Códigos" :
+      ({ 1: "Novo pedido", 2: "Conferir", 3: "Fotos da caixa", 4: state.exemplo ? "Simulação" : "Prova" })[state.etapa]);
+    $("appbar-t").textContent = tt;
+    $("steps").classList.toggle("hidden", secaoAtual !== "conferir" || !$("view-retomar").classList.contains("hidden"));
   }
   function atualizarTreino() {
     var t = state.exemplo && secaoAtual === "conferir" && state.etapa >= 2;
@@ -266,6 +274,14 @@
     }, { bipados: 0, digitados: 0, manuais: 0, testes: 0, total: 0, vinculados: 0 });
   }
 
+  function marcasItem(it) {
+    var m = [];
+    if (it.vinculados) m.push("vínculo novo");
+    if (it.digitados) m.push("digitado" + (it.digitados > 1 ? " ×" + it.digitados : ""));
+    it.manuais.forEach(function (x) { m.push("sem bipar: " + x); });
+    if (it.testes) m.push("simulado" + (it.testes > 1 ? " ×" + it.testes : ""));
+    return m.length ? '<div class="marcas">' + esc(m.join(" · ")) + "</div>" : "";
+  }
   function badgesItem(it) {
     var b = [];
     if (it.bipados) b.push('<span class="badge bipado">✓ Bipado' + (it.bipados > 1 ? " ×" + it.bipados : "") + "</span>");
@@ -281,33 +297,29 @@
     $("check-quem").textContent = "Conferindo: " + state.quem;
     var tot = totalQtd(), conf = totalConf(), pi = proximoIdx(), c = contagem(state.itens);
     $("progresso-fill").style.width = (tot ? Math.round(conf / tot * 100) : 0) + "%";
-    $("progresso-txt").innerHTML = conf + " de " + tot + " conferido" + (tot === 1 ? "" : "s") +
-      (pi >= 0 ? " <span>· próximo: " + esc(state.itens[pi].nome) + "</span>" : " <span>· tudo conferido ✓</span>");
+    $("progresso-txt").innerHTML = conf + " de " + tot + (pi >= 0 ? " <span>· próximo: " + esc(state.itens[pi].nome) + "</span>" : " <span>· completo</span>");
     var semLeitura = c.manuais + c.digitados;
     var av = $("aviso-manual");
     if (c.manuais > 1 || semLeitura > 1) {
-      av.textContent = "⚠ " + contar(semLeitura, "unidade conferida", "unidades conferidas") + " sem bipar (" + c.manuais + " manual, " + c.digitados + " digitada" + (c.digitados === 1 ? "" : "s") + "). Vai em destaque na prova.";
+      av.textContent = contar(semLeitura, "unidade conferida", "unidades conferidas") + " sem bipar";
       av.classList.remove("hidden");
     } else av.classList.add("hidden");
     $("btn-desfazer").disabled = !state.historico.length || !!state.travado;
     $("simulacao").classList.toggle("hidden", !state.exemplo);
 
     $("lista-itens").innerHTML = state.itens.map(function (it, idx) {
-      var feito = it.conferidos >= it.qtd, ehProx = idx === pi;
-      return '<div class="item' + (feito ? " feito" : ehProx ? " proximo" : "") + '"><div class="topo">' +
+      var feito = it.conferidos >= it.qtd, ehProx = idx === pi, mk = marcasItem(it);
+      return '<div class="item' + (feito ? " feito" : ehProx ? " proximo" : "") + '">' +
         '<div class="bola">' + (feito ? "✓" : idx + 1) + "</div>" +
-        '<div style="min-width:0"><div class="nome">' + esc(it.nome) + "</div>" +
-        '<div class="cod">' + (it.codigo ? esc(it.codigo) : "sem código") + "</div>" +
-        (ehProx ? '<div class="badges"><span class="badge proximo-tag">Bipe este agora</span></div>' : "") +
-        badgesItem(it) + "</div>" +
-        '<div class="qtd"><div class="n">' + it.conferidos + "/" + it.qtd + '</div><div class="falta">' + (feito ? "completo ✓" : "falta " + (it.qtd - it.conferidos)) + "</div></div></div>" +
-        (!feito ? '<button class="btn fantasma btn-manual" type="button" data-manual="' + idx + '">Não deu pra bipar? Confirmar com motivo</button>' : "") +
-        "</div>";
+        '<div class="info"><div class="nome">' + esc(it.nome) + "</div>" +
+        '<div class="cod">' + (it.codigo ? esc(it.codigo) : "sem código") + "</div>" + mk +
+        (!feito ? '<button class="btn-manual" type="button" data-manual="' + idx + '">Sem bipar</button>' : "") + "</div>" +
+        '<div class="qtd">' + it.conferidos + "/" + it.qtd + "</div></div>";
     }).join("");
 
     var btnFoto = $("btn-foto"), motivo = $("motivo-foto");
     btnFoto.disabled = !tudoConferido() || !!state.travado;
-    motivo.textContent = tudoConferido() ? "Tudo conferido. Agora as fotos da caixa." : "Falta conferir " + contar(tot - conf, "unidade", "unidades") + " pra liberar as fotos.";
+    motivo.textContent = tudoConferido() ? "" : "Faltam " + contar(tot - conf, "unidade", "unidades");
     $("sticky-bar").classList.toggle("ativa", tudoConferido());
     renderTrava();
     persistir();
@@ -353,7 +365,7 @@
     document.body.classList.toggle("locked", !!t);
     if (!t) { el.classList.add("hidden"); return; }
     var qtd = t.tipo === "quantidade";
-    $("trava-t").textContent = qtd ? "✕ Unidade a mais" : "✕ Item errado";
+    $("trava-t").textContent = qtd ? "Unidade a mais" : "Item errado";
     $("btn-tirei").textContent = qtd ? "Tirei a unidade a mais" : "Tirei o item errado da caixa";
     $("trava-nome").textContent = t.nome || "Produto não cadastrado";
     $("trava-sku").textContent = [t.sku ? "SKU " + t.sku : "", t.codigo && t.codigo !== t.sku ? "código " + t.codigo : ""].filter(Boolean).join(" · ");
@@ -371,7 +383,7 @@
     if (e && !e.liberadoEm) { e.liberadoPor = state.quem; e.liberadoEm = Date.now(); }
     logar("liberou", "Trava liberada por " + state.quem + " (retirou " + (state.travado.nome || state.travado.codigo) + ")");
     state.travado = null;
-    mostrarFeedback("ok", "✓ Liberado", "Continue bipando os itens do pedido.");
+    mostrarFeedback("ok", "Liberado", "Continue bipando.");
     renderCheck();
     if (cameraAntesDaTrava) ligarCamera();
   });
@@ -394,11 +406,11 @@
     somCerto(); vibrar(60);
     var pi = proximoIdx();
     var como = { camera: "Bipado", digitado: "Digitado", manual: "Sem bipar", teste: "Simulação" }[fonte] + (extra.vinc ? " · vínculo novo" : "");
-    var mais = it.conferidos < it.qtd && fonte === "camera" ? "<br>Tire da frente da câmera e bipe a próxima unidade." : "";
+    var mais = "";
     mostrarFeedback("ok", "✓ " + it.conferidos + " de " + it.qtd,
       '<span class="grande">' + esc(it.nome) + '</span><span class="sku">' + esc(it.codigo || "sem código") + " · " + como + "</span>" + mais +
-      (pi >= 0 && !mais ? '<br><span style="color:var(--muted)">Próximo: ' + esc(state.itens[pi].nome) + "</span>" : "") +
-      (pi < 0 ? "<br><b>Tudo conferido.</b> Agora as fotos da caixa." : ""));
+
+      "");
     $("video-feedback").textContent = "✓ " + it.nome + " · " + it.conferidos + " de " + it.qtd;
     mostrarContador(it.conferidos + " de " + it.qtd);
     renderCheck();
@@ -463,7 +475,7 @@
     else if (u.fonte === "manual") it.manuais.pop(); else if (u.fonte === "teste") it.testes--;
     if (u.vinc) it.vinculados--;
     logar("desfazer", "Desfez 1 unidade de " + it.nome + " (" + u.fonte + ")" + (u.vinc ? "; o vínculo do código continua salvo" : ""));
-    mostrarFeedback("ok", "↩ Desfeito", esc(it.nome) + " voltou pra " + it.conferidos + " de " + it.qtd + ".");
+    mostrarFeedback("ok", "Desfeito", esc(it.nome) + " · " + it.conferidos + " de " + it.qtd);
     renderCheck();
   });
 
@@ -550,7 +562,7 @@
     if (!it || it.conferidos >= it.qtd) return;
     garantirAudio();
     man = { idx: idx, motivo: "" };
-    $("mm-item").innerHTML = "<b>" + esc(it.nome) + "</b> (" + esc(it.codigo || "sem SKU") + ") · 1 unidade. Olhe o produto e confira que é o certo.";
+    $("mm-item").innerHTML = "<b>" + esc(it.nome) + "</b> · por quê?";
     $("mm-motivos").innerHTML = MOTIVOS.map(function (m, i) { return '<button type="button" class="opcao" data-mot="' + i + '">' + esc(m) + "</button>"; }).join("");
     $("mm-obs").value = ""; $("mm-obs").classList.add("hidden");
     $("mm-continuar").disabled = true;
@@ -627,15 +639,15 @@
     if (streamAtual) { streamAtual.getTracks().forEach(function (t) { t.stop(); }); streamAtual = null; }
     var v = $("video"); if (v) v.srcObject = null;
     $("video-box").classList.add("hidden");
-    $("btn-camera").textContent = "📷 Bipar com a câmera";
+    $("btn-camera-t").textContent = "Bipar";
     statusCamera("");
   }
-  var MSG_LIGADA = "Câmera ligada. Certo fica verde; errado trava a tela. Unidades iguais: tire a etiqueta do quadro por meio segundo e traga de volta.";
+  var MSG_LIGADA = "Unidades iguais: tire do quadro e traga de volta.";
   async function ligarCamera() {
     if (bloqueado() || cameraLigada) return;
     garantirAudio();
     var video = $("video");
-    $("btn-camera").textContent = "⏹ Parar câmera";
+    $("btn-camera-t").textContent = "Parar câmera";
     $("video-box").classList.remove("hidden");
     statusCamera("Abrindo a câmera…");
     ultimoCod = ""; ultimoVisto = 0; ultimoAceito = 0;
@@ -678,7 +690,7 @@
     } catch (err) {
       pararCamera();
       statusCamera((err && err.message === "sem-leitor" ? "Este navegador não lê código de barras." : motivoFalhaCamera(err)) +
-        " Enquanto isso, digite o SKU ou EAN abaixo: fica marcado como digitado, e o pedido continua.");
+        " Use Digitar código.");
       $("det-digitar").open = true;
     }
   }
@@ -706,18 +718,18 @@
   function atualizarBotaoProva() {
     var m = motivoProva();
     $("btn-prova").disabled = !!m;
-    $("motivo-prova").textContent = m || "Pronto pra fechar o pedido.";
+    $("motivo-prova").textContent = m;
   }
   $("in-quem-2").addEventListener("input", atualizarBotaoProva);
 
   function abrirCamFoto(tipo) {
     if (bloqueado()) return;
     fotoAlvo = tipo;
-    $("cf-t").textContent = tipo === "aberta" ? "Caixa aberta: mostre os itens" : "Caixa fechada";
+    $("cf-t").textContent = tipo === "aberta" ? "Caixa aberta" : "Caixa fechada";
     $("cf-fallback").classList.add("hidden");
     $("cf-disparar").classList.remove("hidden");
     $("cf-disparar").disabled = true;
-    $("cf-status").textContent = "Abrindo a câmera…";
+    $("cf-status").textContent = "";
     $("cam-foto").classList.remove("hidden");
     modalAberto = true;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { falhaCamFoto(null); return; }
@@ -727,7 +739,7 @@
         var v = $("cf-video"); v.srcObject = s;
         return v.play();
       })
-      .then(function () { $("cf-disparar").disabled = false; $("cf-status").textContent = "Enquadre a caixa e toque no botão."; })
+      .then(function () { $("cf-disparar").disabled = false; })
       .catch(falhaCamFoto);
   }
   function falhaCamFoto(err) {
@@ -934,8 +946,8 @@
   });
   function renderProva(ok) {
     var reg = provaAtual.reg, P = linhasProva(reg), h = "";
-    if (reg.treino) h += '<div class="treino-flag">TREINO — SIMULAÇÃO, NÃO VALE COMO PROVA</div>';
-    if (P.limpo) h += '<div class="aviso" style="border-color:var(--green);background:var(--green-bg)">✓ Tudo bipado. Nenhum erro travado.</div>';
+
+    if (P.limpo) h += '<div class="aviso ok">Tudo bipado. Nenhum erro travado.</div>';
     P.avisos.forEach(function (a) { h += '<div class="aviso">' + esc(a) + "</div>"; });
     if (P.erros) h += '<div class="alerta-erro">' + esc(P.erros) + "</div>";
     if (!ok) h += '<div class="erro-campo">Não consegui salvar no histórico deste aparelho. Baixe ou compartilhe a prova agora.</div>';
@@ -944,7 +956,7 @@
     ligarBaixar($("btn-baixar"), provaAtual.url, nomeArquivo(reg), $("share-status"));
     $("btn-whatsapp").href = "https://wa.me/?text=" + encodeURIComponent(reg.resumo);
     $("resumo-txt").textContent = reg.resumo;
-    $("share-status").textContent = ok ? "Prova salva no histórico." : "";
+    $("share-status").textContent = ok ? "Salva no histórico." : "";
   }
   function ligarBaixar(a, url, nome, st) {
     a.href = url; a.setAttribute("download", nome);
@@ -1058,13 +1070,14 @@
     $("hist-lista").classList.remove("hidden");
     $("hist-busca-box").classList.remove("hidden");
     $("hist-dados").classList.remove("hidden");
+    $("hist-uso").classList.remove("hidden");
     purgar().then(function () { return dbAll(); }).then(function (lista) {
       histCache = (lista || []).sort(function (a, b) { return b.fim - a.fim; });
       renderHist();
-    }, function () { $("hist-lista").innerHTML = '<div class="vazio">O histórico não está disponível neste navegador.</div>'; });
+    }, function () { $("hist-lista").innerHTML = '<div class="vazio">Histórico indisponível neste navegador.</div>'; });
     try {
       if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) {
-        $("hist-uso").textContent = "Espaço usado no aparelho: " + mb(e.usage) + (retencao ? " · provas com mais de " + retencao + " dias são apagadas sozinhas" : "");
+        $("hist-uso").textContent = mb(e.usage) + " usados" + (retencao ? " · apaga após " + retencao + " dias" : "");
       });
     } catch (e) {}
   }
@@ -1088,7 +1101,7 @@
         (r.erros && r.erros.length ? '<span class="tag-mini vm">' + r.erros.length + " travado" + (r.erros.length > 1 ? "s" : "") + "</span>" : "") +
         (r.status === "fechado" && !sem && !(r.erros && r.erros.length) ? '<span class="tag-mini ok">tudo bipado</span>' : "") +
         '</div><div class="h2">' + esc(dataHora(r.fim)) + " · " + esc(r.quem || "sem nome") + (r.tamanho ? " · " + mb(r.tamanho) : "") + "</div></div></button>";
-    }).join("") : '<div class="vazio">' + (histCache.length ? "Nada encontrado." : "Nenhuma prova ainda. Elas aparecem aqui quando você fecha um pedido.") + "</div>";
+    }).join("") : '<div class="vazio">' + (histCache.length ? "Nada encontrado." : "Nenhuma prova ainda.") + "</div>";
   }
   $("in-busca").addEventListener("input", renderHist);
   $("in-data").addEventListener("change", renderHist);
@@ -1120,7 +1133,7 @@
         (r.log || []).map(function (e) { return '<li' + (e.tipo === "trava" ? ' style="color:var(--red)"' : "") + ">" + esc(hora(e.quando)) + " · " + esc(e.texto) + "</li>"; }).join("") +
         "</ul></div>";
       $("hist-status").textContent = "";
-      $("hist-lista").classList.add("hidden"); $("hist-busca-box").classList.add("hidden"); $("hist-dados").classList.add("hidden");
+      $("hist-lista").classList.add("hidden"); $("hist-busca-box").classList.add("hidden"); $("hist-dados").classList.add("hidden"); $("hist-uso").classList.add("hidden");
       $("hist-detalhe").classList.remove("hidden");
       window.scrollTo(0, 0);
     });
@@ -1209,11 +1222,11 @@
   function renderCodigos() {
     var q = normNome($("in-busca-cod").value);
     var ks = Object.keys(mapa).filter(function (k) { return !q || normNome(k + " " + mapa[k].sku + " " + mapa[k].nome).indexOf(q) >= 0; }).sort();
-    $("cod-lista").innerHTML = '<p class="hint">' + contar(Object.keys(mapa).length, "código cadastrado", "códigos cadastrados") + ".</p>" + ks.map(function (k) {
+    $("cod-lista").innerHTML = (ks.length ? "" : '<div class="vazio">' + (Object.keys(mapa).length ? "Nada encontrado." : "Nenhum código ainda. Eles entram quando você confirma um vínculo.") + "</div>") + ks.map(function (k) {
       var m = mapa[k];
       return '<div class="cod-row"><div class="info"><div class="ean">' + esc(k) + '</div><div class="sk">→ ' + esc(m.sku || "sem SKU") + " · " + esc(m.nome) +
         (m.quem ? " · por " + esc(m.quem) : "") + "</div></div>" +
-        '<button type="button" data-edit="' + esc(k) + '">Corrigir</button><button type="button" data-del="' + esc(k) + '">Apagar</button></div>';
+        '<button type="button" data-edit="' + esc(k) + '">Editar</button><button type="button" data-del="' + esc(k) + '">Apagar</button></div>';
     }).join("");
   }
   $("in-busca-cod").addEventListener("input", renderCodigos);
@@ -1381,7 +1394,8 @@
       ["view-setup", "view-check", "view-photo", "view-proof"].forEach(function (id) { $(id).classList.add("hidden"); });
       $("view-retomar").classList.remove("hidden");
       var c = totalConf(), t = totalQtd();
-      $("retomar-txt").textContent = (state.exemplo ? "TREINO · " : "") + state.pedido + " · " + c + " de " + t + " conferidos · por " + state.quem + ". Fotos tiradas antes de fechar o app precisam ser tiradas de novo.";
+      $("retomar-txt").textContent = (state.exemplo ? "TREINO · " : "") + state.pedido + " · " + c + " de " + t + " · " + state.quem;
+      atualizarTitulo("Continuar?");
     }
   } else irEtapa(1);
   $("btn-retomar").addEventListener("click", function () {
