@@ -1,4 +1,4 @@
-# Testes — Conferência de Separação v3
+# Testes — Conferência de Separação v5
 
 ## 1. Testes automáticos (já feitos)
 
@@ -19,7 +19,21 @@ Resultado: **61 de 61 aprovados**. Não substituem o teste no aparelho real (se�
 | 9 Itens iguais | etiqueta parada 7 s = 1 unidade; etiqueta entrando e saindo 5 vezes = 5 unidades; a 6ª trava como unidade a mais | ok |
 | 10 Offline e falha de câmera | depois do 1º acesso, sem internet: abre, confere, fotografa, gera prova e salva; sem câmera cai pra digitado e pra foto enviada | ok |
 
+### Pedido por foto (v5)
+| Teste | Resultado |
+|---|---|
+| Lista de separação em tabela, imagem limpa | 3 de 3 itens, quantidades e nº do pedido certos |
+| A mesma lista fotografada torta, com sombra e ruído | 3 de 3 itens certos |
+| Etiqueta estilo marketplace (nome, SKU e quantidade em linhas separadas) | 2 de 2 itens certos |
+| Mesma etiqueta fotografada | itens certos; **nº do pedido lido errado** (# virou 4) e aviso de leitura fraca |
+| Print de tela de pedido ("2x Camiseta…") | 3 de 3 itens certos, sem SKU |
+| Sem internet depois do 1º uso | leu normalmente |
+| Prova e resumo | trazem "Lista de itens lida por foto do pedido e revisada por Ana" |
+
+Tudo em imagens geradas no computador. Foto real de papel amassado, impressora térmica fraca e DANFE ainda não foram testadas.
+
 ## 2. Teste no aparelho real (falta fazer)
+- [ ] Ler pedido por foto: lista impressa, etiqueta do marketplace e print do app do marketplace. Anote quantas linhas precisaram de correção.
 
 Abra https://samucawillian-blip.github.io/conferencia-separacao/ no celular. Marque cada célula: ✅ funcionou · ⚠️ funcionou com dificuldade · ❌ não funcionou.
 

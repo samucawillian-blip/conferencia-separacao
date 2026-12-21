@@ -52,7 +52,15 @@
 
       <label class="f" for="in-itens">Itens</label>
       <textarea id="in-itens" autocomplete="off" spellcheck="false" placeholder="SKU; nome; quantidade"></textarea>
-      <label class="link-btn" for="in-csv" style="display:inline-block;margin-top:8px">Importar CSV</label>
+      <div class="itens-acoes">
+        <label class="btn fantasma pequeno" for="in-foto-pedido" id="btn-foto-pedido">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          Ler pedido por foto
+        </label>
+        <label class="link-btn" for="in-csv">Importar CSV</label>
+      </div>
+      <input type="file" id="in-foto-pedido" class="escondido" accept="image/*">
+      <div class="origem-foto hidden" id="origem-foto">Itens lidos por foto · revise antes de começar</div>
       <input type="file" id="in-csv" class="escondido" accept=".csv,.txt,text/csv,text/plain">
       <div class="erro-campo hidden" id="erro-setup"></div>
     </div>
@@ -346,6 +354,29 @@
     <input type="text" id="mc-nome" autocomplete="off">
     <button class="btn primario" id="mc-ok" type="button" style="margin-top:14px">Salvar</button>
     <button class="btn texto" id="mc-cancelar" type="button">Cancelar</button>
+  </div>
+</div>
+
+<!-- pedido por foto -->
+<div id="modal-ocr" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mo-t">
+  <div class="caixa-m">
+    <h2 id="mo-t">Lendo pedido</h2>
+    <div id="mo-lendo">
+      <div class="barra-ocr"><span id="mo-prog"></span></div>
+      <p id="mo-status">Preparando…</p>
+    </div>
+    <div id="mo-revisar" class="hidden">
+      <img id="mo-img" class="mo-img" alt="Foto do pedido">
+      <p>Compare com o papel e corrija o que estiver errado.</p>
+      <div class="erro-campo hidden" id="mo-aviso"></div>
+      <label class="f" for="mo-pedido">Pedido</label>
+      <input type="text" id="mo-pedido" autocomplete="off">
+      <label class="f" for="mo-itens">Itens</label>
+      <textarea id="mo-itens" autocomplete="off" spellcheck="false" placeholder="SKU; nome; quantidade"></textarea>
+      <details class="mo-bruto"><summary>Texto lido</summary><pre class="resumo" id="mo-bruto"></pre></details>
+      <button class="btn primario" id="mo-ok" type="button" style="margin-top:14px">Conferi, usar itens</button>
+    </div>
+    <button class="btn texto" id="mo-cancelar" type="button">Cancelar</button>
   </div>
 </div>
 

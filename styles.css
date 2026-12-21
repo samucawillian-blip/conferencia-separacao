@@ -260,3 +260,15 @@ dl.vinc dd{margin:0;font-weight:600;word-break:break-word}
 .etiquetas-salvar img{width:100%;border-radius:10px;margin:8px 0;background:#fff}
 
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+
+/* ===== v5 · pedido por foto ===== */
+.itens-acoes{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.btn.pequeno{width:auto;min-height:40px;padding:0 14px;font-size:15px;border-radius:12px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.origem-foto{margin-top:10px;font-size:14px;font-weight:600;color:var(--amber,#9a6200)}
+.barra-ocr{height:6px;border-radius:3px;background:var(--fill);overflow:hidden;margin:10px 0}
+.barra-ocr span{display:block;height:100%;width:0;background:var(--brand);transition:width .2s}
+.mo-img{display:block;width:100%;max-height:200px;object-fit:contain;background:var(--fill);border-radius:12px;margin:6px 0 10px;cursor:zoom-in}
+.mo-img.grande{max-height:none;cursor:zoom-out}
+#mo-itens{min-height:150px}
+.mo-bruto{margin-top:10px}
+.mo-bruto pre{max-height:180px;overflow:auto}

@@ -5,7 +5,7 @@ App de celular pra conferir pedidos antes de fechar a caixa: bipe item por item 
 **Abrir:** https://samucawillian-blip.github.io/conferencia-separacao/
 
 ## Como funciona
-1. **Pedido**: informe quem está conferindo (obrigatório) e cole os itens (`código; nome; quantidade`) ou importe um CSV. O treino tem um botão próprio e nunca vira prova.
+1. **Pedido**: informe quem está conferindo (obrigatório) e cole os itens (`código; nome; quantidade`) ou importe um CSV, ou toque em **Ler pedido por foto**: o app lê a lista de separação, a etiqueta ou o print do pedido no próprio celular, sem internet depois do 1º uso, e mostra os itens pra revisar antes de começar. A prova registra "lista lida por foto e revisada por [nome]". O treino tem um botão próprio e nunca vira prova.
 2. **Conferir**: bipe com a câmera. Item fora do pedido ou unidade a mais trava a tela inteira até o botão de liberação. Recarregar, voltar, trocar de aba, desfazer, digitar ou confirmar manual não destravam.
 3. **Código novo**: se o EAN da embalagem não está cadastrado, o app pergunta de qual item é e pede uma segunda confirmação antes de gravar o vínculo.
 4. **Sem bipar**: digitado aceita só SKU ou EAN (nunca o nome). Confirmar sem bipar exige motivo e segunda confirmação. Tudo sai marcado na prova e no resumo.
@@ -16,6 +16,7 @@ App de celular pra conferir pedidos antes de fechar a caixa: bipe item por item 
 Resultados dos testes e checklist de campo: [TESTES.md](TESTES.md).
 
 ## Limites
+- A leitura por foto erra: número de pedido, quantidade e letras parecidas (O/0, 1/l). Por isso a revisão é obrigatória, e quem conferiu responde por ela. Funciona melhor com papel reto, boa luz e tabela impressa.
 - Os dados ficam só no navegador do aparelho; não há servidor nem sincronização. Faça backup pela aba Histórico.
 - A câmera exige HTTPS e não funciona dentro de iframes que bloqueiam câmera.
 - Instale pelo menu do navegador ("Adicionar à tela de início") pra abrir como app e funcionar sem internet.
