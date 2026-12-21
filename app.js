@@ -270,7 +270,7 @@
 
   /* ================= pedido por foto (OCR no aparelho, sem internet depois do 1º uso) ================= */
   var pedidoFoto = null;      /* { lidos, texto } enquanto o formulário veio da foto */
-  var ocrWorker = null, ocrProg = function () {};
+  var ocrWorker = null, ocrProg = function () {}, ocrPasso = 0;
   function carregarScript(src) {
     return new Promise(function (ok, no) { var s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
   }
@@ -282,88 +282,162 @@
         workerPath: base + "worker.min.js", corePath: base, langPath: base.replace(/\/$/, ""),
         workerBlobURL: false, logger: function (m) { ocrProg(m); }
       });
-      await ocrWorker.setParameters({ preserve_interword_spaces: "1", tessedit_pageseg_mode: "6" });
+      await ocrWorker.setParameters({ preserve_interword_spaces: "1" });
     }
     return ocrWorker;
   }
-  /* reduz, binariza com limiar local (aguenta sombra) e apaga linhas de tabela: ajuda muito o OCR */
+  /* prepara a foto do pedido: cinza, sem granulado, contraste esticado. Devolve duas versões em preto e branco:
+     texto escuro em fundo claro (papel, tela clara) e o inverso (tela no modo escuro). O app lê as duas e fica com a melhor. */
   async function prepararFotoPedido(file) {
     var url = URL.createObjectURL(file);
     try {
       var im = await carregarImg(url);
       var maior = Math.max(im.naturalWidth, im.naturalHeight), k = Math.min(1, 2200 / maior);
       if (maior * k < 1400) k = Math.min(2, 1400 / maior);
-      var W = Math.round(im.naturalWidth * k), H = Math.round(im.naturalHeight * k);
-      var c = document.createElement("canvas"); c.width = W; c.height = H;
-      var x = c.getContext("2d"); x.drawImage(im, 0, 0, W, H);
-      var d = x.getImageData(0, 0, W, H), p = d.data, n = W * H, g = new Float32Array(n), i, yy, xx;
+      var W = Math.round(im.naturalWidth * k), H = Math.round(im.naturalHeight * k), n = W * H, i, yy, xx;
+      var c0 = document.createElement("canvas"); c0.width = W; c0.height = H;
+      var x0 = c0.getContext("2d"); x0.drawImage(im, 0, 0, W, H);
+      var p = x0.getImageData(0, 0, W, H).data, g = new Float32Array(n);
       for (i = 0; i < n; i++) g[i] = (p[i * 4] * 299 + p[i * 4 + 1] * 587 + p[i * 4 + 2] * 114) / 1000;
-      /* limiar local pela média da vizinhança (imagem integral) */
-      var S = new Float64Array((W + 1) * (H + 1));
-      for (yy = 0; yy < H; yy++) { var lin = 0; for (xx = 0; xx < W; xx++) { lin += g[yy * W + xx]; S[(yy + 1) * (W + 1) + xx + 1] = S[yy * (W + 1) + xx + 1] + lin; } }
-      var r = Math.max(10, Math.round(Math.min(W, H) / 40)), esc_ = new Uint8Array(n);
-      for (yy = 0; yy < H; yy++) {
-        var y0 = Math.max(0, yy - r), y1 = Math.min(H, yy + r + 1);
-        for (xx = 0; xx < W; xx++) {
-          var x0 = Math.max(0, xx - r), x1 = Math.min(W, xx + r + 1);
-          var soma = S[y1 * (W + 1) + x1] - S[y0 * (W + 1) + x1] - S[y1 * (W + 1) + x0] + S[y0 * (W + 1) + x0];
-          var media = soma / ((y1 - y0) * (x1 - x0));
-          esc_[yy * W + xx] = g[yy * W + xx] < media * 0.82 && media - g[yy * W + xx] > 28 && g[yy * W + xx] < 200 ? 1 : 0;
-        }
+      function ruidoDe(arr) {
+        var h = new Uint32Array(256), tot = 0;
+        for (var a = 0; a < n - 1; a += 7) { if ((a + 1) % W === 0) continue; h[Math.min(255, Math.abs(arr[a] - arr[a + 1]) | 0)]++; tot++; }
+        var ac = 0; for (var q = 0; q < 256; q++) { ac += h[q]; if (ac >= tot / 2) return q; } return 0;
       }
-      /* linhas compridas (bordas de tabela), tolerando o papel um pouco torto */
-      var apagar = new Uint8Array(n), band = 2, minH = Math.max(80, Math.round(W * 0.07)), minV = Math.max(80, Math.round(H * 0.05));
-      for (yy = band; yy < H - band; yy++) {
-        var ini = -1;
-        for (xx = 0; xx <= W; xx++) {
-          var escuro = false;
-          if (xx < W) for (var t = -band; t <= band; t++) if (esc_[(yy + t) * W + xx]) { escuro = true; break; }
-          if (escuro && ini < 0) ini = xx;
-          if (!escuro && ini >= 0) { if (xx - ini >= minH) for (var q = ini; q < xx; q++) apagar[yy * W + q] = 1; ini = -1; }
+      var ruido = ruidoDe(g);
+      /* suaviza 3x3 só foto com granulado (pouca luz, chuvisco de monitor); print de tela fica nítido */
+      if (ruido >= 4) {
+        var gs = new Float32Array(n);
+        for (yy = 0; yy < H; yy++) for (xx = 0; xx < W; xx++) {
+          var sm = 0, ct = 0;
+          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var y2 = yy + dy, x2 = xx + dx; if (y2 >= 0 && y2 < H && x2 >= 0 && x2 < W) { sm += g[y2 * W + x2]; ct++; } }
+          gs[yy * W + xx] = sm / ct;
         }
+        g = gs;
       }
-      for (xx = band; xx < W - band; xx++) {
-        var iniV = -1;
-        for (yy = 0; yy <= H; yy++) {
-          var esc2 = false;
-          if (yy < H) for (var t2 = -band; t2 <= band; t2++) if (esc_[yy * W + xx + t2]) { esc2 = true; break; }
-          if (esc2 && iniV < 0) iniV = yy;
-          if (!esc2 && iniV >= 0) { if (yy - iniV >= minV) for (var q2 = iniV; q2 < yy; q2++) apagar[q2 * W + xx] = 1; iniV = -1; }
-        }
-      }
-      for (i = 0; i < n; i++) {
-        var v = 255;
-        if (esc_[i]) {
-          var yy3 = (i / W) | 0, xx3 = i - yy3 * W, linha = false;
-          for (var t3 = -band; t3 <= band && !linha; t3++) {
-            if (yy3 + t3 >= 0 && yy3 + t3 < H && apagar[(yy3 + t3) * W + xx3]) linha = true;
-            if (xx3 + t3 >= 0 && xx3 + t3 < W && apagar[yy3 * W + xx3 + t3]) linha = true;
+      /* estica o contraste pelos percentis 1–99 (foto escura, papel térmico apagado) */
+      var hist = new Uint32Array(256); for (i = 0; i < n; i++) hist[g[i] | 0]++;
+      var acc = 0, lo = 0, hi = 255; for (i = 0; i < 256; i++) { acc += hist[i]; if (acc >= n * 0.01) { lo = i; break; } }
+      acc = 0; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= n * 0.01) { hi = i; break; } }
+      if (hi - lo > 10) for (i = 0; i < n; i++) g[i] = Math.max(0, Math.min(255, (g[i] - lo) * 255 / (hi - lo)));
+      var limiar = Math.max(25, ruidoDe(g) * 3, ruido * 6);
+      var r = Math.max(10, Math.round(Math.min(W, H) / 40));
+
+      function binarizar(gv) {
+        var S = new Float64Array((W + 1) * (H + 1)), esc_ = new Uint8Array(n);
+        for (yy = 0; yy < H; yy++) { var lin = 0; for (xx = 0; xx < W; xx++) { lin += gv[yy * W + xx]; S[(yy + 1) * (W + 1) + xx + 1] = S[yy * (W + 1) + xx + 1] + lin; } }
+        /* limiar local pela média da vizinhança: aguenta sombra e brilho */
+        for (yy = 0; yy < H; yy++) {
+          var y0 = Math.max(0, yy - r), y1 = Math.min(H, yy + r + 1);
+          for (xx = 0; xx < W; xx++) {
+            var xa = Math.max(0, xx - r), xb = Math.min(W, xx + r + 1);
+            var media = (S[y1 * (W + 1) + xb] - S[y0 * (W + 1) + xb] - S[y1 * (W + 1) + xa] + S[y0 * (W + 1) + xa]) / ((y1 - y0) * (xb - xa));
+            var v = gv[yy * W + xx];
+            esc_[yy * W + xx] = v < media * 0.82 && media - v > limiar && v < 200 ? 1 : 0;
           }
-          v = linha ? 255 : 0;
         }
-        p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = 255;
+        /* tira pontinhos soltos: pixel de tinta precisa de 3 vizinhos de tinta */
+        var limpo = new Uint8Array(n);
+        for (yy = 1; yy < H - 1; yy++) for (xx = 1; xx < W - 1; xx++) {
+          var q0 = yy * W + xx; if (!esc_[q0]) continue;
+          if (esc_[q0 - 1] + esc_[q0 + 1] + esc_[q0 - W] + esc_[q0 + W] + esc_[q0 - W - 1] + esc_[q0 - W + 1] + esc_[q0 + W - 1] + esc_[q0 + W + 1] >= 3) limpo[q0] = 1;
+        }
+        esc_ = limpo;
+        /* apaga linhas de tabela: só traço fino e comprido, tolerando o papel um pouco torto */
+        var OF = 7, finoH = new Uint8Array(n), finoV = new Uint8Array(n);
+        for (yy = OF; yy < H - OF; yy++) for (xx = OF; xx < W - OF; xx++) {
+          var q1 = yy * W + xx; if (!esc_[q1]) continue;
+          if (!esc_[q1 - OF * W] && !esc_[q1 + OF * W]) finoH[q1] = 1;
+          if (!esc_[q1 - OF] && !esc_[q1 + OF]) finoV[q1] = 1;
+        }
+        var apagar = new Uint8Array(n), band = 2, minH = Math.max(80, Math.round(W * 0.07)), minV = Math.max(80, Math.round(H * 0.05)), t, q;
+        for (yy = band; yy < H - band; yy++) {
+          var ini = -1, ult = -1;
+          for (xx = 0; xx <= W; xx++) {
+            var on = false;
+            if (xx < W) for (t = -band; t <= band; t++) if (finoH[(yy + t) * W + xx]) { on = true; break; }
+            if (on) { if (ini < 0) ini = xx; ult = xx; }
+            else if (ini >= 0 && (xx - ult > 1 || xx === W)) { if (ult - ini >= minH) for (q = ini; q <= ult; q++) apagar[yy * W + q] = 1; ini = -1; }
+          }
+        }
+        for (xx = band; xx < W - band; xx++) {
+          var iniV = -1, ultV = -1;
+          for (yy = 0; yy <= H; yy++) {
+            var onV = false;
+            if (yy < H) for (t = -band; t <= band; t++) if (finoV[yy * W + xx + t]) { onV = true; break; }
+            if (onV) { if (iniV < 0) iniV = yy; ultV = yy; }
+            else if (iniV >= 0 && (yy - ultV > 8 || yy === H)) { if (ultV - iniV >= minV) for (q = iniV; q <= ultV; q++) apagar[q * W + xx] = 1; iniV = -1; }
+          }
+        }
+        var cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+        var cx = cv.getContext("2d"), d = cx.createImageData(W, H), pd = d.data;
+        for (i = 0; i < n; i++) {
+          var val = 255;
+          if (esc_[i]) {
+            var yy3 = (i / W) | 0, xx3 = i - yy3 * W, linha = false;
+            for (t = -band; t <= band && !linha; t++) {
+              if (yy3 + t >= 0 && yy3 + t < H && apagar[(yy3 + t) * W + xx3]) linha = true;
+              if (xx3 + t >= 0 && xx3 + t < W && apagar[yy3 * W + xx3 + t]) linha = true;
+            }
+            val = linha ? 255 : 0;
+          }
+          pd[i * 4] = pd[i * 4 + 1] = pd[i * 4 + 2] = val; pd[i * 4 + 3] = 255;
+        }
+        cx.putImageData(d, 0, 0);
+        return cv;
       }
-      x.putImageData(d, 0, 0);
-      var prev = document.createElement("canvas"), kp = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight));
+      var inv = new Float32Array(n); for (i = 0; i < n; i++) inv[i] = 255 - g[i];
+      var versoes = [binarizar(g), binarizar(inv)];
+      var prev = document.createElement("canvas"), kp = Math.min(1, 900 / maior);
       prev.width = Math.round(im.naturalWidth * kp); prev.height = Math.round(im.naturalHeight * kp);
       prev.getContext("2d").drawImage(im, 0, 0, prev.width, prev.height);
-      return { canvas: c, preview: prev.toDataURL("image/jpeg", 0.7) };
+      return { versoes: versoes, preview: prev.toDataURL("image/jpeg", 0.7) };
     } finally { URL.revokeObjectURL(url); }
   }
 
   /* troca letras que o OCR confunde, só pra comparar códigos */
   function codFrouxo(c) { return normCod(c).replace(/O/g, "0").replace(/[IL]/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/[^A-Z0-9]/g, ""); }
+  function distancia(a, b) {
+    var m = a.length, n2 = b.length, d = [], i, j;
+    for (i = 0; i <= m; i++) { d[i] = [i]; }
+    for (j = 1; j <= n2; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) for (j = 1; j <= n2; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][n2];
+  }
+  /* produto cadastrado mais parecido com o que foi lido (SKU ou nome); só aceita se for bem parecido */
+  function maisParecido(lista, chave, alvo, limite) {
+    if (!alvo || alvo.length < 3) return null;
+    /* nome lido com sujeira em volta ("e cnToMR — Cinto Marrom"): contém o nome cadastrado inteiro */
+    if (chave === "kn") {
+      var cont = lista.filter(function (c) { return c.kn && c.kn.length >= 6 && alvo.indexOf(c.kn) >= 0; });
+      if (cont.length === 1) return cont[0];
+    }
+    var melhor = null, md = 1e9, seg = 1e9;
+    lista.forEach(function (c) {
+      var ref = c[chave]; if (!ref) return;
+      var dd = distancia(alvo, ref) / Math.max(alvo.length, ref.length);
+      if (dd < md) { seg = md; md = dd; melhor = c; } else if (dd < seg) seg = dd;
+    });
+    return melhor && md <= limite && seg - md >= 0.1 ? melhor : null;
+  }
   var PALAVRAS_FORA = /\b(total|subtotal|frete|desconto|cpf|cnpj|cep|endere[cç]o|rua|avenida|av\.|bairro|cidade|telefone|celular|fone|e-?mail|pagamento|pago|cart[aã]o|pix|boleto|nota fiscal|nf-?e|chave de acesso|transportadora|rastreio|valor|emiss[aã]o|data|hora|p[aá]gina|cliente|destinat[aá]rio|remetente|comprador|vendedor|entrega)\b/i;
   function extrairPedido(linhasOCR) {
-    var conhecidos = {};
-    Object.keys(mapa).forEach(function (ean) { var v = mapa[ean]; if (v && v.sku) conhecidos[codFrouxo(v.sku)] = { sku: v.sku, nome: v.nome || "" }; });
-    var pedido = "", itens = [], duvidas = [], nomePendente = "";
+    var conhecidos = {}, catalogo = [];
+    Object.keys(mapa).forEach(function (ean) {
+      var v = mapa[ean]; if (!v || !v.sku) return;
+      var k = codFrouxo(v.sku);
+      if (!conhecidos[k]) { conhecidos[k] = { sku: v.sku, nome: v.nome || "" }; catalogo.push({ sku: v.sku, nome: v.nome || "", ks: k, kn: normNome(v.nome || "").replace(/[^a-z0-9]/g, "") }); }
+    });
+    var pedido = "", itens = [], duvidas = [], nomePendente = "", totalDoc = null;
     linhasOCR.forEach(function (lo, idx) {
       if (lo.conf < 40) return;
       /* tira sujeira solta nas pontas (borda do papel, sombra) mantendo número de quantidade no fim */
       var bruta = String(lo.texto || "").replace(/[|¦]/g, " ").replace(/^[\s—–\-*·•]+/, "");
       for (var vez = 0; vez < 2; vez++) bruta = bruta.replace(/^\S{1,2}\s{2,}/, "").replace(/^\S{1,2}\s+[—–]\s+/, "").replace(/\s{2,}[^\d\s]{1,2}$/, "").replace(/^[—–\-*·•\s]+|[\s:;.,]+$/g, "");
-      bruta = bruta.replace(/\s+/g, " ").trim().replace(/^[TtIl|!](?=\s?[xX×]\s)/, "1");
+      bruta = bruta.replace(/^[^\wÀ-ú#]+/, "").replace(/^[^\d\s]\s+(?=\d{1,3}\s+\S)/, "");
+      var colQ = bruta.match(/\S\s{3,}(\d{1,3})\s*$/);   /* quantidade em coluna de tabela */
+      if (colQ) bruta = bruta.slice(0, bruta.length - colQ[0].length + 1);
+      bruta = bruta.replace(/\s+/g, " ").trim().replace(/^[TtIl|!b](?=\s?[xX×]\s)/, "1");
       if (!bruta) return;
       var cab = (normNome(bruta).match(/\b(sku|produto|descricao|qtd|qtde|quantidade|codigo|item|valor|preco)\b/g) || []).length;
       if (cab >= 2 && !/\d/.test(bruta)) { nomePendente = ""; return; }
@@ -371,9 +445,13 @@
         var mp = bruta.match(/\b(?:pedido|venda|order|compra)\b.{0,12}?([A-Z]{0,4}\d[A-Z0-9.\-\/]{3,})/i) || bruta.match(/#\s?(\d{4,})/);
         if (mp && /\d/.test(mp[1])) { pedido = mp[1].replace(/[.\-\/]+$/, "").replace(/^[HhTt](?=\d{4,}$)/, ""); return; }
       }
+      var mt = bruta.match(/\b(?:total\s*(?:de\s*)?(?:itens|pe[çc]as|unidades|produtos)|qtd\.?\s*total|quantidade\s*total|itens)\s*[:=]?\s*(\d{1,4})\b/i);
+      if (mt && /total|itens/i.test(bruta) && !/R\$/.test(bruta)) { totalDoc = parseInt(mt[1], 10); nomePendente = ""; return; }
       if (PALAVRAS_FORA.test(bruta) && !/\b(sku|qtd|qtde|quantidade)\b/i.test(bruta)) { nomePendente = ""; return; }
       var linha = bruta.replace(/R\$\s*[\d.]+(,\d{2})?/gi, " ").replace(/\b\d{1,3}(\.\d{3})*,\d{2}\b/g, " ");
-      var sku = "", qtd = null, m;
+      var sku = "", qtd = colQ ? parseInt(colQ[1], 10) : null, m;
+      /* quantidade antes do SKU ("2  TEN-BR-38  Tênis") */
+      if (qtd === null && (m = linha.match(/^(\d{1,3})\s+(?=\S*[A-Za-z])/))) { qtd = parseInt(m[1], 10); linha = linha.slice(m[0].length); }
       /* SKU marcado, conhecido ou com cara de SKU */
       m = linha.match(/\b(?:sku|c[óo]d(?:igo)?|ref(?:er[êe]ncia)?)\.?\s*[:#]?\s*([A-Z0-9][A-Z0-9._\/-]{2,29})/i);
       if (m && (/[\d\-_.\/]/.test(m[1]) || m[1] === m[1].toUpperCase())) { sku = m[1]; linha = linha.replace(m[0], " "); }
@@ -386,9 +464,12 @@
       }
       if (sku && conhecidos[codFrouxo(sku)]) sku = conhecidos[codFrouxo(sku)].sku;
       /* quantidade */
-      var padroes = [/\b(?:qtd|qtde|quant(?:idade)?|qty)\.?\s*[:=]?\s*(\d{1,3})\b/i, /\b(\d{1,3})\s*(?:x|un|und|unid|unidades?|p[çc]s?)\b\.?/i, /\bx\s*(\d{1,3})\b/i, /^(\d{1,3})\s+(?=[A-Za-zÀ-ú])/, /\s(\d{1,2})$/];
-      for (var i = 0; i < padroes.length; i++) { m = linha.match(padroes[i]); if (m) { qtd = parseInt(m[1], 10); linha = linha.replace(m[0], " "); break; } }
-      var nome = linha.replace(/\b(sku|c[óo]d(igo)?|ref|qtd|qtde|quantidade|produto|descri[cç][aã]o|item|unidades?|unid|und|un|p[çc]s?)\b\.?:?/gi, " ").replace(/^[\s\-–•*·.:,;]+|[\s\-–•*·.:,;]+$/g, "").replace(/\s+/g, " ").replace(/;/g, ",").trim();
+      var padroes = [/\b(?:qtd|qtde|quant(?:idade)?|qty)\.?\s*[:=]?\s*(\d{1,3})\b/i, /\b(\d{1,3})\s*(?:x|un|und|unid|unidades?|p[çc]s?)\b\.?/i, /\bx\s*(\d{1,3})\b/i, /^(\d{1,3})\s+(?=[A-Za-zÀ-ú])/, /\s[-–:=]\s?(\d{1,3})$/];
+      for (var i = 0; i < padroes.length && qtd === null; i++) { m = linha.match(padroes[i]); if (m) { qtd = parseInt(m[1], 10); linha = linha.replace(m[0], " "); break; } }
+      var nome = linha.replace(/\b(sku|c[óo]d(igo)?|ref|qtd|qtde|quan\w*|produto|descri[cç][aã]o|item|unidades?|unid|und|un|p[çc]s?)\b\.?:?/gi, " ").replace(/^[\s\-–•*·.:,;]+|[\s\-–•*·.:,;]+$/g, "").replace(/\s+/g, " ").replace(/;/g, ",").trim();
+      nome = nome.replace(/^[—–\-\s]+/, "").replace(/\s[ÉÈÊÍÓÚÃÕÇ`´~^¨'"’”“]$/, "").trim();
+      /* quantidade que sobrou no começo do nome ("2 Tênis Branco 38") */
+      if (qtd === null && (m = nome.match(/^(\d{1,3})\s+(?=[A-Za-zÀ-ú])/))) { qtd = parseInt(m[1], 10); nome = nome.slice(m[0].length); }
       var letras = (nome.match(/[A-Za-zÀ-ú]/g) || []).length;
       if (letras < 3) nome = "";
       /* linha só com nome: guarda pra próxima (SKU/qtd embaixo) */
@@ -401,11 +482,51 @@
       if (!nome && !sku) return;
       if (!sku && qtd !== null && qtd > 50) return;
       var it = { sku: normCod(sku), nome: nome || sku, qtd: qtd === null || qtd < 1 ? 1 : Math.min(qtd, 999), qtdPadrao: qtd === null, conf: lo.conf, linha: idx + 1 };
+      /* corrige pelo cadastro de códigos da loja: SKU parecido, ou nome parecido sem SKU */
+      if (catalogo.length && !conhecidos[codFrouxo(it.sku)]) {
+        var achou = it.sku ? maisParecido(catalogo, "ks", codFrouxo(it.sku), 0.34) : null;
+        if (!achou) achou = maisParecido(catalogo, "kn", normNome(it.nome).replace(/[^a-z0-9]/g, ""), 0.3);
+        if (achou) { it.sku = normCod(achou.sku); it.nome = achou.nome || it.nome; it.cadastro = true; }
+      } else if (catalogo.length && conhecidos[codFrouxo(it.sku)] && conhecidos[codFrouxo(it.sku)].nome) it.nome = conhecidos[codFrouxo(it.sku)].nome;
       itens.push(it);
       if (lo.conf < 70) duvidas.push(it.nome);
     });
     var txt = itens.map(function (it) { return (it.sku ? it.sku + "; " : "") + it.nome + "; " + it.qtd; }).join("\n");
-    return { pedido: pedido, texto: txt, itens: itens, duvidas: duvidas };
+    var nota = 0;
+    itens.forEach(function (it) { nota += Math.min(1, Math.max(0, (it.conf - 30) / 50)) + (it.sku ? 0.3 : 0) + (it.qtdPadrao ? 0 : 0.3); });
+    if (pedido) nota += 0.3;
+    return { pedido: pedido, texto: txt, itens: itens, duvidas: duvidas, nota: nota, total: totalDoc };
+  }
+
+  function chaveItem(it) { return it.sku ? "S:" + codFrouxo(it.sku) : "N:" + normNome(it.nome).replace(/[^a-z0-9]/g, ""); }
+  function juntarLeituras(a, b) {
+    var itens = a.itens.map(function (it) { return Object.assign({}, it); });
+    b.itens.forEach(function (o) {
+      var ko = chaveItem(o), kn = normNome(o.nome).replace(/[^a-z0-9]/g, "");
+      var par = itens.filter(function (it) {
+        if (chaveItem(it) === ko) return true;
+        if (o.sku && it.sku && distancia(codFrouxo(o.sku), codFrouxo(it.sku)) <= 1) return true;
+        var ki = normNome(it.nome).replace(/[^a-z0-9]/g, "");
+        if (ki.length >= 6 && kn.length >= 6 && (ki.indexOf(kn) >= 0 || kn.indexOf(ki) >= 0)) return true;
+        return ki.length > 3 && kn.length > 3 && distancia(ki, kn) / Math.max(ki.length, kn.length) <= 0.25;
+      })[0];
+      if (par) {
+        if (par.qtdPadrao && !o.qtdPadrao) { par.qtd = o.qtd; par.qtdPadrao = false; }
+        if (!par.sku && o.sku) par.sku = o.sku;
+      } else if (o.conf >= 60 && (o.sku || !o.qtdPadrao)) itens.push(Object.assign({}, o));
+    });
+    var duvidas = itens.filter(function (it) { return it.conf < 70; }).map(function (it) { return it.nome; });
+    var semQtd = itens.filter(function (it) { return it.qtdPadrao; }).map(function (it) { return it.nome; });
+    /* "#" costuma virar 4, 1 ou H: se uma leitura é a outra com um caractere a mais na frente, fica a mais curta */
+    var ped = a.pedido || b.pedido;
+    if (a.pedido && b.pedido && a.pedido !== b.pedido) {
+      var curto = a.pedido.length < b.pedido.length ? a.pedido : b.pedido, longo = curto === a.pedido ? b.pedido : a.pedido;
+      if (longo.length > curto.length && longo.slice(-curto.length) === curto && /^[41HNrt#]+$/.test(longo.slice(0, longo.length - curto.length))) ped = curto;
+    }
+    return {
+      pedido: ped, itens: itens, total: a.total !== null && a.total !== undefined ? a.total : b.total, duvidas: duvidas, semQtd: semQtd, bruto: a.bruto,
+      texto: itens.map(function (it) { return (it.sku ? it.sku + "; " : "") + it.nome + "; " + it.qtd; }).join("\n")
+    };
   }
 
   function linhasDoResultado(data) {
@@ -429,20 +550,46 @@
       var prep = await prepararFotoPedido(f);
       $("mo-img").src = prep.preview; $("mo-img").classList.remove("grande");
       ocrProg = function (m) {
-        if (m.status === "recognizing text") { $("mo-prog").style.width = Math.round(20 + m.progress * 80) + "%"; $("mo-status").textContent = "Lendo o texto… " + Math.round(m.progress * 100) + "%"; }
+        if (m.status === "recognizing text") { var pr = (ocrPasso + m.progress) / 3; $("mo-prog").style.width = Math.round(20 + pr * 80) + "%"; $("mo-status").textContent = "Lendo o texto… " + Math.round(pr * 100) + "%"; }
         else if (/load|initializ/.test(m.status || "")) { $("mo-prog").style.width = Math.round(5 + (m.progress || 0) * 15) + "%"; $("mo-status").textContent = "Carregando o leitor (só demora na 1ª vez)…"; }
       };
       var w = await obterOCR();
-      var r = await w.recognize(prep.canvas, {}, { text: true, blocks: true });
+      if (/debug/.test(location.search)) window.__versoes = prep.versoes;
+      /* 1) lê as duas versões (fundo claro e fundo escuro) em modo automático e fica com a melhor;
+         2) relê a melhor em modo "bloco de texto", que pega colunas de tabela, e junta as duas leituras */
+      var melhor = null, melhorV = null, versoes = prep.versoes, dbg = /debug/.test(location.search);
+      async function ler(cv, modo) {
+        await w.setParameters({ tessedit_pageseg_mode: modo });
+        var rr = await w.recognize(cv, {}, { text: true, blocks: true });
+        var e = extrairPedido(linhasDoResultado(rr.data)); e.bruto = rr.data.text || "";
+        if (dbg) console.log("ocr-passo", modo, e.nota.toFixed(2), JSON.stringify(e.texto), JSON.stringify(e.bruto.slice(0, 300)));
+        return e;
+      }
+      for (var vi = 0; vi < versoes.length; vi++) {
+        ocrPasso = vi;
+        var exV = await ler(versoes[vi], "3");
+        if (ocrCancelado) return;
+        if (!melhor || exV.nota > melhor.nota) { melhor = exV; melhorV = versoes[vi]; }
+      }
+      ocrPasso = 2;
+      var bloco = await ler(melhorV, "6");
       if (ocrCancelado) return;
-      var linhas = linhasDoResultado(r.data), ex = extrairPedido(linhas);
-      $("mo-bruto").textContent = r.data.text || "";
+      var ex = juntarLeituras(melhor, bloco);
+      $("mo-bruto").textContent = ex.bruto;
       $("mo-pedido").value = ex.pedido || $("in-pedido").value;
       $("mo-itens").value = ex.texto;
       var aviso = $("mo-aviso");
       if (!ex.itens.length) { aviso.textContent = "Não achei itens na foto. Tente com mais luz, o papel reto e perto, ou digite abaixo."; aviso.classList.remove("hidden"); }
-      else if (ex.duvidas.length) { aviso.textContent = "Leitura fraca em: " + ex.duvidas.join(", ") + ". Confira essas linhas."; aviso.classList.remove("hidden"); }
-      else aviso.classList.add("hidden");
+      else {
+        var av = [];
+        if (ex.semQtd.length) av.push("Quantidade não encontrada (coloquei 1): " + ex.semQtd.join(", ") + ".");
+        if (ex.duvidas.length) av.push("Leitura fraca em: " + ex.duvidas.join(", ") + ".");
+        var soma = ex.itens.reduce(function (t, it) { return t + it.qtd; }, 0);
+        if (ex.total && ex.total !== soma) av.unshift("O papel diz " + ex.total + " itens no total, mas li " + soma + ". Falta ou sobra item.");
+        if (ex.pedido) av.push("Confira também o nº do pedido.");
+        aviso.textContent = av.join(" ");
+        aviso.classList.toggle("hidden", !av.length);
+      }
       $("mo-t").textContent = ex.itens.length ? contar(ex.itens.length, "item lido", "itens lidos") : "Nada lido";
       $("mo-lendo").classList.add("hidden"); $("mo-revisar").classList.remove("hidden");
       pedidoFotoTmp = { lidos: ex.itens.length, texto: ex.texto };

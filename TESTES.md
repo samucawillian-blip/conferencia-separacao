@@ -1,4 +1,4 @@
-# Testes — Conferência de Separação v5
+# Testes — Conferência de Separação v6
 
 ## 1. Testes automáticos (já feitos)
 
@@ -19,18 +19,26 @@ Resultado: **61 de 61 aprovados**. Não substituem o teste no aparelho real (se�
 | 9 Itens iguais | etiqueta parada 7 s = 1 unidade; etiqueta entrando e saindo 5 vezes = 5 unidades; a 6ª trava como unidade a mais | ok |
 | 10 Offline e falha de câmera | depois do 1º acesso, sem internet: abre, confere, fotografa, gera prova e salva; sem câmera cai pra digitado e pra foto enviada | ok |
 
-### Pedido por foto (v5)
-| Teste | Resultado |
-|---|---|
-| Lista de separação em tabela, imagem limpa | 3 de 3 itens, quantidades e nº do pedido certos |
-| A mesma lista fotografada torta, com sombra e ruído | 3 de 3 itens certos |
-| Etiqueta estilo marketplace (nome, SKU e quantidade em linhas separadas) | 2 de 2 itens certos |
-| Mesma etiqueta fotografada | itens certos; **nº do pedido lido errado** (# virou 4) e aviso de leitura fraca |
-| Print de tela de pedido ("2x Camiseta…") | 3 de 3 itens certos, sem SKU |
-| Sem internet depois do 1º uso | leu normalmente |
-| Prova e resumo | trazem "Lista de itens lida por foto do pedido e revisada por Ana" |
+### Pedido por foto (v6)
+Bateria de 8 imagens simuladas no computador, na resolução de câmera de celular:
 
-Tudo em imagens geradas no computador. Foto real de papel amassado, impressora térmica fraca e DANFE ainda não foram testadas.
+| Imagem | Itens e quantidades | Nº do pedido |
+|---|---|---|
+| Lista em tabela fotografada torta, com sombra | 3 de 3 | certo |
+| Foto de monitor (tela clara, reflexo, chuvisco) | 3 de 3 | certo |
+| Foto de monitor no modo escuro | 3 de 3 itens; **quantidade não lida**, app avisa e põe 1 | errado (# virou 4) |
+| Papel térmico apagado, fonte de impressora | 3 de 3 | certo |
+| Papel com pouca luz e granulado | 3 de 3 | errado (# virou 1) |
+| Foto de celular com app no modo escuro | **1 de 2 (faltou um item)** | não lido |
+| Etiqueta estilo marketplace fotografada | 2 de 2 | errado (# virou 4) |
+| Print de tela do app do pedido | 3 de 3 | não lido |
+
+**Total: itens 20 de 22 (91%); nº do pedido 3 de 7.** A revisão é obrigatória e avisa:
+- "Quantidade não encontrada (coloquei 1)" quando não acha a quantidade;
+- "O papel diz N itens no total, mas li M" quando o documento traz total;
+- "Leitura fraca" nas linhas com pouca nitidez e "confira o nº do pedido" sempre.
+
+Com códigos cadastrados na aba Códigos, o app corrige SKU e nome lidos com erro pelo mais parecido do cadastro.
 
 ## 2. Teste no aparelho real (falta fazer)
 - [ ] Ler pedido por foto: lista impressa, etiqueta do marketplace e print do app do marketplace. Anote quantas linhas precisaram de correção.

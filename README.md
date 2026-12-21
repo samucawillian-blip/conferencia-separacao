@@ -16,7 +16,7 @@ App de celular pra conferir pedidos antes de fechar a caixa: bipe item por item 
 Resultados dos testes e checklist de campo: [TESTES.md](TESTES.md).
 
 ## Limites
-- A leitura por foto erra: número de pedido, quantidade e letras parecidas (O/0, 1/l). Por isso a revisão é obrigatória, e quem conferiu responde por ela. Funciona melhor com papel reto, boa luz e tabela impressa.
+- A leitura por foto lê papel e tela (inclusive modo escuro), mas erra: o nº do pedido (o # vira 4 ou 1), quantidade em coluna de tabela e, às vezes, pula uma linha. A revisão é obrigatória, o app avisa o que não achou, e quem conferiu responde por ela. Com os códigos da loja cadastrados, a leitura corrige SKU e nome pelo cadastro.
 - Os dados ficam só no navegador do aparelho; não há servidor nem sincronização. Faça backup pela aba Histórico.
 - A câmera exige HTTPS e não funciona dentro de iframes que bloqueiam câmera.
 - Instale pelo menu do navegador ("Adicionar à tela de início") pra abrir como app e funcionar sem internet.
