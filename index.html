@@ -79,12 +79,13 @@
     <details id="det-pedidos">
       <summary>Pedidos do dia <span class="tag-mini" id="ped-cont"></span></summary>
       <div class="inner">
-        <p class="nota-p">Importe a lista do seu sistema pra puxar o pedido pelo código. Uma linha por item: <b>pedido; SKU; nome; quantidade</b>. Nº de envio ou chave da nota podem vir numa 5ª coluna.</p>
+        <p class="nota-p">Importe a lista do seu sistema pra puxar o pedido pelo código. Uma linha por item: <b>pedido; SKU; EAN; nome; quantidade</b> (EAN opcional). Nº de envio ou chave da nota podem vir na última coluna. Com cabeçalho, as colunas podem vir em qualquer ordem.</p>
         <label class="btn fantasma" for="in-pedidos-arq">Escolher arquivo CSV</label>
         <input type="file" id="in-pedidos-arq" class="escondido" accept=".csv,.txt,text/csv,text/plain">
         <textarea id="in-pedidos" spellcheck="false" autocomplete="off" placeholder="2087; CAM-PRE-M; Camiseta Preta M; 2" aria-label="Pedidos do dia" style="margin-top:10px"></textarea>
         <button class="btn primario" id="btn-pedidos-importar" type="button" style="margin-top:10px">Importar pedidos</button>
         <div class="status-line" id="pedidos-status"></div>
+        <button class="btn fantasma" id="btn-gerar-qr" type="button" style="margin-top:6px">Gerar QR dos pedidos</button>
         <button class="btn texto" id="btn-pedidos-apagar" type="button">Apagar pedidos importados</button>
       </div>
     </details>
@@ -408,6 +409,16 @@
     <button class="btn primario" id="mp-ok" type="button">Continuar</button>
     <button class="btn texto" id="mp-cancelar" type="button">Agora não</button>
   </div>
+</div>
+
+<!-- folha de QR dos pedidos (imprimir ou mostrar na tela) -->
+<div id="folha-qr" class="folha-qr hidden" role="dialog" aria-modal="true" aria-labelledby="fq-t">
+  <div class="fq-topo">
+    <span id="fq-t">QR dos pedidos</span>
+    <div><button type="button" class="btn primario pequeno" id="fq-imprimir">Imprimir</button> <button type="button" class="link-btn" id="fq-fechar">Fechar</button></div>
+  </div>
+  <p class="fq-nota" id="fq-nota"></p>
+  <div class="fq-grade" id="fq-grade"></div>
 </div>
 
 <!-- leitor do código do pedido -->

@@ -48,7 +48,16 @@ Câmera simulada com o código na frente: **10 de 10 aprovados**.
 - Prova registra de onde veio a lista.
 - No iPhone o leitor de QR usa ZXing + jsQR (o ZXing sozinho perdeu um QR pequeno no teste).
 
+### QR com SKU, EAN e descrição + gerador (v8)
+**9 de 9 aprovados** (câmera simulada):
+- Importação com cabeçalho em qualquer ordem e coluna EAN; nº de envio vira apelido do pedido.
+- Folha gerada com 3 pedidos; o QR gerado é lido de volta com SKU, EAN, descrição e quantidade.
+- EAN do QR conta direto, sem cadastro; EAN fora do pedido trava na hora; item sem EAN pede vínculo como antes.
+- QR de 22 itens lido, inclusive sem BarcodeDetector (caminho do iPhone).
+- Impressão: 2 por linha em A4; QR grande ocupa a linha inteira.
+
 ## 2. Teste no aparelho real (falta fazer)
+- [ ] Imprimir a folha de QR (impressora comum e térmica) e ler no iPhone a 20–30 cm; anotar o maior pedido que ainda lê.
 - [ ] Ler QR / código: etiqueta do marketplace, DANFE e QR na tela de outro aparelho, com e sem Pedidos do dia importados.
 - [ ] Ler pedido por foto: lista impressa, etiqueta do marketplace e print do app do marketplace. Anote quantas linhas precisaram de correção.
 

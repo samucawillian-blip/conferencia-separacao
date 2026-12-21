@@ -13,6 +13,13 @@
     });
   }
   function normCod(c) { return String(c || "").trim().toUpperCase().replace(/^\*+|\*+$/g, "").replace(/\s+/g, ""); }
+  function eanValido(c) {
+    c = String(c || "");
+    if (!/^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(c)) return false;
+    var soma = 0, d = c.split("").map(Number), chk = d.pop();
+    d.reverse().forEach(function (x, i) { soma += x * (i % 2 === 0 ? 3 : 1); });
+    return (10 - soma % 10) % 10 === chk;
+  }
   function normNome(n) { return String(n || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
   function fuso() {
     var m = -new Date().getTimezoneOffset(), s = m >= 0 ? "+" : "-";
@@ -172,6 +179,8 @@
       var junto = normNome(linha);
       if ((junto.indexOf("quantidade") >= 0 || junto.indexOf("qtd") >= 0) && (junto.indexOf("sku") >= 0 || junto.indexOf("codigo") >= 0 || junto.indexOf("nome") >= 0 || junto.indexOf("produto") >= 0)) return;
       var codigo = "", nome = "", qtd = 1;
+      var ean = "";
+      if (partes.length >= 4 && /^\d{8,14}$/.test(partes[1].replace(/\s/g, ""))) { ean = partes[1].replace(/\s/g, ""); partes.splice(1, 1); }
       if (partes.length >= 3) {
         codigo = partes[0];
         nome = partes.slice(1, -1).join(", ");
@@ -187,12 +196,12 @@
       if (!nome) { erros.push("Linha " + (idx + 1) + ": falta o nome do produto."); return; }
       if (isNaN(qtd) || qtd < 1) qtd = 1;
       if (qtd > 999) qtd = 999;
-      itens.push({ codigo: normCod(codigo), nome: nome, qtd: qtd });
+      itens.push({ codigo: normCod(codigo), ean: ean, nome: nome, qtd: qtd });
     });
     var mp = {}, ordem = [];
     itens.forEach(function (it) {
       var k = it.codigo ? "C:" + it.codigo : "N:" + normNome(it.nome);
-      if (mp[k]) mp[k].qtd = Math.min(999, mp[k].qtd + it.qtd); else { mp[k] = it; ordem.push(it); }
+      if (mp[k]) { mp[k].qtd = Math.min(999, mp[k].qtd + it.qtd); if (!mp[k].ean) mp[k].ean = it.ean; } else { mp[k] = it; ordem.push(it); }
     });
     return { itens: ordem, erros: erros };
   }
@@ -219,7 +228,7 @@
     state.pedido = pedido || "Pedido sem número";
     state.quem = quem;
     state.itens = lista.map(function (it) {
-      return { codigo: it.codigo || "", nome: it.nome, qtd: it.qtd, conferidos: 0, bipados: 0, digitados: 0, vinculados: 0, testes: 0, manuais: [] };
+      return { codigo: it.codigo || "", ean: it.ean || "", nome: it.nome, qtd: it.qtd, conferidos: 0, bipados: 0, digitados: 0, vinculados: 0, testes: 0, manuais: [] };
     });
     state.inicio = Date.now();
     state.exemplo = !!exemplo;
@@ -629,7 +638,7 @@
   function chavePed(v) { return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^0+(?=\d)/, ""); }
   function salvarPedidosDia() { lsSet("cs.pedidos", pedidosDia); atualizarContPedidos(); }
   function atualizarContPedidos() {
-    var n = Object.keys(pedidosDia).filter(function (k) { return !pedidosDia[k].alias; }).length;
+    var n = Object.keys(pedidosDia).filter(function (k) { return !pedidosDia[k].alias && pedidosDia[k].itens; }).length;
     $("ped-cont").textContent = n ? n + (n === 1 ? " pedido" : " pedidos") : "";
   }
   function nomeDoCadastro(sku) {
@@ -637,25 +646,54 @@
     Object.keys(mapa).some(function (e) { if (mapa[e] && normCod(mapa[e].sku) === k && mapa[e].nome) { achou = mapa[e].nome; return true; } return false; });
     return achou;
   }
+  function eanDoCadastro(sku) {
+    var k = normCod(sku), achou = "";
+    Object.keys(mapa).some(function (e) { if (mapa[e] && normCod(mapa[e].sku) === k && /^\d{8,14}$/.test(e)) { achou = e; return true; } return false; });
+    return achou;
+  }
   function importarPedidosTexto(txt) {
-    var grupos = {}, ordem = [], ignoradas = 0;
+    var grupos = {}, ordem = [], ignoradas = 0, col = null;
     String(txt || "").split(/\r?\n/).forEach(function (linha) {
       linha = linha.trim(); if (!linha) return;
       var sep = linha.indexOf(";") >= 0 ? ";" : (linha.indexOf("\t") >= 0 ? "\t" : ",");
       var c = linha.split(sep).map(function (x) { return x.trim().replace(/^"|"$/g, ""); });
       var nn = normNome(linha);
-      if (/pedido|venda|order/.test(nn) && /(sku|produto|codigo|quantidade|qtd)/.test(nn) && !/\d{3,}/.test(c[0] || "")) return; /* cabeçalho */
+      if (/pedido|venda|order/.test(nn) && /(sku|produto|codigo|quantidade|qtd|ean|descricao)/.test(nn) && !/\d{3,}/.test(c[0] || "")) {
+        /* cabeçalho: guarda a posição de cada coluna pelo nome */
+        col = {};
+        c.forEach(function (h, i) {
+          h = normNome(h);
+          if (col.ped === undefined && /pedido|venda|order/.test(h) && !/envio|nota|chave/.test(h)) col.ped = i;
+          else if (col.ean === undefined && /\bean\b|gtin|barras/.test(h)) col.ean = i;
+          else if (col.sku === undefined && /sku|^cod|referencia/.test(h)) col.sku = i;
+          else if (col.nome === undefined && /produto|nome|descri/.test(h)) col.nome = i;
+          else if (col.qtd === undefined && /qtd|quant/.test(h)) col.qtd = i;
+          else if (col.out === undefined && /envio|nota|chave|outro|rastreio/.test(h)) col.out = i;
+        });
+        if (col.ped === undefined || (col.sku === undefined && col.nome === undefined)) col = null;
+        return;
+      }
       if (c.length < 3 || !c[0]) { ignoradas++; return; }
-      var ped = c[0], sku = c[1] || "", nome = c[2] || "", qtd = parseInt(String(c[3] || "1").replace(/[^\d]/g, ""), 10);
-      if (c.length === 3 && /^\d{1,4}$/.test(c[2])) { nome = ""; qtd = parseInt(c[2], 10); }
+      var ped, sku, nome, qtd, eanI = "", outros;
+      if (col) {
+        ped = c[col.ped] || ""; sku = col.sku !== undefined ? c[col.sku] || "" : ""; nome = col.nome !== undefined ? c[col.nome] || "" : "";
+        qtd = parseInt(String(col.qtd !== undefined ? c[col.qtd] || "1" : "1").replace(/[^\d]/g, ""), 10);
+        eanI = col.ean !== undefined ? String(c[col.ean] || "").replace(/\D/g, "") : ""; outros = col.out !== undefined ? c[col.out] || "" : "";
+      } else {
+        /* sem cabeçalho: pedido; SKU; [EAN;] nome; quantidade; outros códigos */
+        if (c.length >= 5 && /^\d{8,14}$/.test((c[2] || "").replace(/\s/g, ""))) { eanI = c[2].replace(/\s/g, ""); c.splice(2, 1); }
+        ped = c[0]; sku = c[1] || ""; nome = c[2] || ""; qtd = parseInt(String(c[3] || "1").replace(/[^\d]/g, ""), 10); outros = c[4] || "";
+        if (c.length === 3 && /^\d{1,4}$/.test(c[2])) { nome = ""; qtd = parseInt(c[2], 10); }
+      }
+      if (!eanI && sku) eanI = eanDoCadastro(sku);
       if (!sku && !nome) { ignoradas++; return; }
       if (isNaN(qtd) || qtd < 1) qtd = 1;
       if (!nome) nome = nomeDoCadastro(sku) || sku;
       var k = chavePed(ped);
       if (!k) { ignoradas++; return; }
       if (!grupos[k]) { grupos[k] = { pedido: ped, itens: [], extras: [] }; ordem.push(k); }
-      grupos[k].itens.push({ codigo: normCod(sku), nome: nome, qtd: Math.min(qtd, 999) });
-      (c[4] || "").split(/[\s|]+/).forEach(function (x) { var kx = chavePed(x); if (kx && grupos[k].extras.indexOf(kx) < 0) grupos[k].extras.push(kx); });
+      grupos[k].itens.push({ codigo: normCod(sku), ean: eanI, nome: nome, qtd: Math.min(qtd, 999) });
+      String(outros || "").split(/[\s|]+/).forEach(function (x) { var kx = chavePed(x); if (kx && grupos[k].extras.indexOf(kx) < 0) grupos[k].extras.push(kx); });
     });
     var agora = Date.now();
     ordem.forEach(function (k) {
@@ -694,7 +732,8 @@
         if (Array.isArray(lista)) lista.forEach(function (it) {
           var sku = it.sku || it.codigo || it.cod || "", q = parseInt(it.qtd || it.quantidade || it.qty || it.quantity || 1, 10);
           var nome = it.nome || it.produto || it.name || it.descricao || nomeDoCadastro(sku) || sku;
-          if (sku || nome) itens.push({ codigo: normCod(sku), nome: String(nome), qtd: isNaN(q) || q < 1 ? 1 : Math.min(q, 999) });
+          var eanJ = String(it.ean || it.gtin || it.ean13 || it.codigo_barras || "").replace(/\D/g, "");
+          if (sku || nome) itens.push({ codigo: normCod(sku), ean: eanJ, nome: String(nome), qtd: isNaN(q) || q < 1 ? 1 : Math.min(q, 999) });
         });
       } catch (e) {}
       return itens.length ? { pedido: pedido, itens: itens } : null;
@@ -702,7 +741,7 @@
     if (!/[\n|;]/.test(t)) return null;
     var partes = t.split(/\r?\n|\|/).map(function (x) { return x.trim(); }).filter(Boolean), resto = [];
     partes.forEach(function (x, i) {
-      var mp = x.match(/^(?:pedido|venda|order|n[º°o])\s*[:#]?\s*(.+)$/i);
+      var mp = x.match(/^(?:pedido|venda|order|n[º°o])\s*[:#]?\s*(.+)$/i) || x.match(/^p\s*[:#]\s*(.+)$/i);
       if (mp) { pedido = mp[1].trim(); return; }
       var cmp = x.match(/^([A-Z0-9][A-Z0-9._\/-]{1,29})\s*[*x:=]\s*(\d{1,3})$/i);   /* SKU*2 */
       if (cmp) { resto.push(cmp[1] + "; " + (nomeDoCadastro(cmp[1]) || cmp[1]) + "; " + cmp[2]); return; }
@@ -734,7 +773,7 @@
     }
     return null;
   }
-  function textoItens(itens) { return itens.map(function (it) { return (it.codigo ? it.codigo + "; " : "") + it.nome.replace(/;/g, ",") + "; " + it.qtd; }).join("\n"); }
+  function textoItens(itens) { return itens.map(function (it) { return (it.codigo ? it.codigo + "; " : "") + (it.ean ? it.ean + "; " : "") + it.nome.replace(/;/g, ",") + "; " + it.qtd; }).join("\n"); }
   function avisoSetup(msg) { var a = $("aviso-setup"); a.textContent = msg || ""; a.classList.toggle("hidden", !msg); }
   function usarCodigoPedido(txt) {
     txt = String(txt || "").trim();
@@ -745,7 +784,8 @@
       var itens = q ? q.itens : p.itens, ped = q ? q.pedido : p.pedido;
       $("in-itens").value = textoItens(itens);
       if (ped) $("in-pedido").value = ped;
-      pedidoCodigo = { tipo: q ? "qr" : "lista", pedido: ped || "", lido: txt.slice(0, 80), chave: p ? chavePed(p.pedido) : "" };
+      if (q && q.pedido && pedidosDia[chavePed(q.pedido)]) p = pedidosDia[chavePed(q.pedido)];
+      pedidoCodigo = { tipo: q ? "qr" : "lista", pedido: ped || "", lido: txt.slice(0, 80), chave: q ? chavePed(q.pedido || "") : chavePed(p.pedido) };
       $("origem-codigo").textContent = (q ? "Itens lidos do QR code" : "Pedido " + p.pedido + " puxado da lista do dia") + " · confira e comece";
       $("origem-codigo").classList.remove("hidden");
       var conf = p && p.conferido;
@@ -837,6 +877,55 @@
   $("cp-numero").addEventListener("keydown", function (e) { if (e.key === "Enter") $("cp-ok").click(); });
   atualizarContPedidos();
 
+  /* ================= gerador de QR dos pedidos ================= */
+  /* conteúdo: "P:4410" e uma linha por item "SKU;EAN;descrição;qtd" (o leitor do app entende esse formato) */
+  function textoQR(p) {
+    var l = ["P:" + p.pedido];
+    p.itens.forEach(function (it) {
+      var nome = String(it.nome || "").replace(/[;\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+      var ean = it.ean || eanDoCadastro(it.codigo);
+      l.push([it.codigo || "", ean || "", nome || it.codigo, it.qtd].filter(function (x, i) { return i !== 1 || x; }).join(";"));
+    });
+    return l.join("\n");
+  }
+  function svgQR(texto) {
+    if (qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs["UTF-8"]) qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
+    var q = qrcode(0, texto.length > 1200 ? "L" : "M");
+    q.addData(texto, "Byte"); q.make();
+    return { svg: q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }), modulos: q.getModuleCount() };
+  }
+  async function abrirFolhaQR() {
+    var ks = Object.keys(pedidosDia).filter(function (k) { return !pedidosDia[k].alias && pedidosDia[k].itens; });
+    if (!ks.length) { $("pedidos-status").textContent = "Importe os pedidos do dia primeiro."; return; }
+    if (!window.qrcode) { try { await carregarScript("vendor/qrcode-gen.js"); } catch (e) { $("pedidos-status").textContent = "Não consegui carregar o gerador de QR. Conecte à internet uma vez e tente de novo."; return; } }
+    var semEan = 0, html = ks.map(function (k) {
+      var p = pedidosDia[k], txt = textoQR(p), r, un = p.itens.reduce(function (t, it) { return t + it.qtd; }, 0);
+      p.itens.forEach(function (it) { if (!(it.ean || eanDoCadastro(it.codigo))) semEan++; });
+      try { r = svgQR(txt); } catch (e) { r = null; }
+      var alerta = !r ? "Pedido grande demais pra um QR: use o código de barras + Pedidos do dia." :
+        r.modulos > 77 ? "QR grande: imprima com pelo menos 6 cm." : r.modulos > 57 ? "Imprima com pelo menos 4 cm." : "";
+            return '<div class="fq-card' + (r && r.modulos > 77 ? " fq-grande" : "") + '" data-k="' + esc(k) + '"><h3>'  + esc(p.pedido) + "</h3>" +
+        '<div class="fq-sub">' + contar(p.itens.length, "item", "itens") + " · " + contar(un, "unidade", "unidades") + "</div>" +
+        (p.conferido ? '<div class="fq-feito">✓ Já conferido em ' + esc(dataHora(p.conferido.quando)) + " por " + esc(p.conferido.quem) + "</div>" : "") +
+        '<div class="fq-qr">' + (r ? r.svg : "") + "</div>" +
+        (alerta ? '<div class="fq-alerta">' + esc(alerta) + "</div>" : "") +
+        "<ul>" + p.itens.map(function (it) { return "<li>" + it.qtd + " × " + esc(it.nome) + (it.codigo ? " · " + esc(it.codigo) : "") + "</li>"; }).join("") + "</ul></div>";
+    }).join("");
+    $("fq-grade").innerHTML = html;
+    $("fq-nota").textContent = contar(ks.length, "pedido", "pedidos") + ". Toque num QR pra mostrar grande na tela." +
+      (semEan ? " " + contar(semEan, "item está", "itens estão") + " sem EAN: o app vai perguntar o vínculo na primeira bipagem." : " Todos os itens com EAN.");
+    $("folha-qr").classList.remove("hidden"); modalAberto = true;
+  }
+  $("btn-gerar-qr").addEventListener("click", abrirFolhaQR);
+  $("fq-fechar").addEventListener("click", function () { $("folha-qr").classList.add("hidden"); modalAberto = false; });
+  $("fq-imprimir").addEventListener("click", function () { window.print(); });
+  $("fq-grade").addEventListener("click", function (ev) {
+    var c = ev.target.closest(".fq-card"); if (!c) return;
+    var z = c.classList.contains("zoom");
+    document.querySelectorAll(".fq-card.zoom").forEach(function (x) { x.classList.remove("zoom"); });
+    if (!z) c.classList.add("zoom");
+  });
+
   /* ================= 2 · conferência ================= */
   function totalQtd() { return state.itens.reduce(function (s, i) { return s + i.qtd; }, 0); }
   function totalConf() { return state.itens.reduce(function (s, i) { return s + i.conferidos; }, 0); }
@@ -888,7 +977,7 @@
       return '<div class="item' + (feito ? " feito" : ehProx ? " proximo" : "") + '">' +
         '<div class="bola">' + (feito ? "✓" : idx + 1) + "</div>" +
         '<div class="info"><div class="nome">' + esc(it.nome) + "</div>" +
-        '<div class="cod">' + (it.codigo ? esc(it.codigo) : "sem código") + "</div>" + mk +
+        '<div class="cod">' + (it.codigo ? esc(it.codigo) : "sem código") + (it.ean ? " · EAN " + esc(it.ean) : "") + "</div>" + mk +
         (!feito ? '<button class="btn-manual" type="button" data-manual="' + idx + '">Sem bipar</button>' : "") + "</div>" +
         '<div class="qtd">' + it.conferidos + "/" + it.qtd + "</div></div>";
     }).join("");
@@ -995,6 +1084,8 @@
   /* -2 desconhecido · -1 conhecido e fora do pedido · >=0 índice do item */
   function itemDoPedido(cod) {
     for (var i = 0; i < state.itens.length; i++) if (state.itens[i].codigo && state.itens[i].codigo === cod) return i;
+    /* EAN que veio no próprio pedido (QR com SKU;EAN;descrição) vale antes do cadastro */
+    for (var e = 0; e < state.itens.length; e++) if (state.itens[e].ean && state.itens[e].ean === cod) return e;
     var m = buscarMapa(cod);
     if (!m) return -2;
     for (var j = 0; j < state.itens.length; j++) {
@@ -1010,6 +1101,8 @@
     var cod = normCod(bruto);
     if (!cod) return;
     var idx = itemDoPedido(cod);
+    /* todo item do pedido veio com EAN: código desconhecido não é de nenhum deles, trava em vez de perguntar */
+    if (idx === -2 && state.itens.length && state.itens.every(function (i) { return i.ean; })) { travar("errado", cod, "", "", "código não é de nenhum item deste pedido"); return; }
     if (idx === -2) { abrirVinculo(cod, fonte); return; }
     if (idx === -1) {
       var m = buscarMapa(cod);
@@ -1028,7 +1121,7 @@
     garantirAudio();
     var bruto = $("in-codigo").value.trim();
     if (!bruto) { $("in-codigo").focus(); return; }
-    var ehCodigo = state.itens.some(function (i) { return i.codigo && normCod(i.codigo) === normCod(bruto); });
+    var ehCodigo = state.itens.some(function (i) { return (i.codigo && normCod(i.codigo) === normCod(bruto)) || (i.ean && i.ean === normCod(bruto)); });
     var ehNome = !ehCodigo && state.itens.some(function (i) { return normNome(i.nome) === normNome(bruto) || normCod(i.nome) === normCod(bruto); });
     if (/\s/.test(bruto) || ehNome) { erroCodigo("Digite só o SKU ou o EAN da etiqueta, sem espaços. Nome do produto não vale como conferência."); return; }
     if (!/^[A-Z0-9][A-Z0-9._\-\/]{2,}$/.test(normCod(bruto))) { erroCodigo("Isso não parece um código. Use letras, números e hífen, no mínimo 3 caracteres."); return; }
@@ -1515,7 +1608,10 @@
       reg.prova = await canvasBlob(canvas);
       reg.thumb = await miniatura(fotos.fechada.src);
       reg.resumo = resumoTexto(reg);
-      if (!reg.treino && state.chavePedido && pedidosDia[state.chavePedido]) { pedidosDia[state.chavePedido].conferido = { quando: reg.fim, quem: reg.quem }; salvarPedidosDia(); }
+      if (!reg.treino && state.chavePedido) {
+        if (!pedidosDia[state.chavePedido]) pedidosDia[state.chavePedido] = { pedido: state.pedido, itens: null, extras: [] };
+        if (!pedidosDia[state.chavePedido].alias) { pedidosDia[state.chavePedido].conferido = { quando: reg.fim, quem: reg.quem }; salvarPedidosDia(); }
+      }
       reg.tamanho = reg.prova.size + reg.thumb.length;
       var ok = await dbPut(reg).then(function () { return true; }, function () { return false; });
       if (provaAtual && provaAtual.url) URL.revokeObjectURL(provaAtual.url);
