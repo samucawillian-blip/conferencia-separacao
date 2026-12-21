@@ -9,7 +9,8 @@
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Conferência">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="styles.css">
@@ -42,6 +43,12 @@
 
   <!-- 1 · pedido -->
   <section id="view-setup">
+    <div class="instalar hidden" id="instalar">
+      <img src="icon-192.png" alt="" width="40" height="40">
+      <div><b>Instalar o app</b><span>Abre sem link, até sem internet.</span></div>
+      <button class="btn mini" id="btn-instalar" type="button">Instalar</button>
+      <button class="x" id="btn-instalar-x" type="button" aria-label="Agora não">×</button>
+    </div>
     <div class="card">
       <label class="f" for="in-quem">Quem confere <span class="obrig">*</span></label>
       <input type="text" id="in-quem" autocomplete="off" placeholder="Seu nome">
@@ -361,6 +368,15 @@
     <input type="text" id="mq-nome" autocomplete="off" placeholder="Nome" aria-label="Nome">
     <button class="btn primario" id="mq-ok" type="button" style="margin-top:14px">Trocar</button>
     <button class="btn texto" id="mq-cancelar" type="button">Cancelar</button>
+  </div>
+</div>
+
+<!-- instalar -->
+<div id="modal-instalar" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mi-t">
+  <div class="caixa-m">
+    <h2 id="mi-t">Instalar na tela inicial</h2>
+    <ol class="passos" id="mi-passos"></ol>
+    <button class="btn primario" id="mi-ok" type="button" style="margin-top:14px">Entendi</button>
   </div>
 </div>
 

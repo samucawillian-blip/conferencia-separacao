@@ -2140,5 +2140,32 @@
   });
   purgar();
 
+  /* ================= instalar na tela inicial ================= */
+  (function () {
+    var ua = navigator.userAgent || "";
+    var ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var android = /android/i.test(ua);
+    var instalado = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+    var dispensou = 0; try { dispensou = +localStorage.getItem("cs.instalarX") || 0; } catch (e) {}
+    var pedido = null;
+    function mostrar() { if (!instalado && Date.now() - dispensou > 7 * 864e5) $("instalar").classList.remove("hidden"); }
+    function passos(lista) { $("mi-passos").innerHTML = lista.map(function (x) { return "<li>" + x + "</li>"; }).join(""); $("modal-instalar").classList.remove("hidden"); }
+    window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); pedido = e; mostrar(); });
+    window.addEventListener("appinstalled", function () { instalado = true; $("instalar").classList.add("hidden"); });
+    if (ios || android) mostrar();
+    $("btn-instalar").addEventListener("click", function () {
+      if (pedido) { pedido.prompt(); pedido.userChoice.then(function (r) { if (r && r.outcome === "accepted") $("instalar").classList.add("hidden"); pedido = null; }); return; }
+      var dentroDeApp = /fban|fbav|instagram|whatsapp|line\/|crios|fxios|edgios/i.test(ua);
+      if (dentroDeApp && ios) { passos(["Abra este link no <b>Safari</b> (no WhatsApp ou Instagram: ⋯ → <b>Abrir no navegador</b>).", "Toque em <span class=\"ic\">Compartilhar ⬆︎</span> na barra de baixo.", "Escolha <b>Adicionar à Tela de Início</b> e toque em <b>Adicionar</b>."]); return; }
+      if (dentroDeApp) { passos(["Abra este link no <b>Chrome</b> (no WhatsApp ou Instagram: ⋮ → <b>Abrir no navegador</b>).", "Toque em <b>Instalar</b> de novo."]); return; }
+      if (ios) { passos(["Toque em <span class=\"ic\">Compartilhar ⬆︎</span> na barra do Safari.", "Role e escolha <b>Adicionar à Tela de Início</b>.", "Toque em <b>Adicionar</b>. O ícone <b>Conferência</b> aparece na tela."]); return; }
+      passos(["Toque no menu <span class=\"ic\">⋮</span> do navegador (Chrome).", "Escolha <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.", "Confirme. O ícone <b>Conferência</b> aparece na tela."]);
+    });
+    $("mi-ok").addEventListener("click", function () { $("modal-instalar").classList.add("hidden"); });
+    $("btn-instalar-x").addEventListener("click", function () { $("instalar").classList.add("hidden"); try { localStorage.setItem("cs.instalarX", String(Date.now())); } catch (e) {} });
+    /* atalho do ícone (segurar o ícone no Android): abre direto o leitor de QR */
+    if (/[?&]acao=qr\b/.test(location.search)) setTimeout(function () { var b = $("btn-cod-pedido"); if (b && !$("view-setup").classList.contains("hidden")) b.click(); }, 400);
+  })();
+
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(function () {});
 })();

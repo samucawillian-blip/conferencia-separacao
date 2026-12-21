@@ -313,3 +313,16 @@ dl.vinc dd{margin:0;font-weight:600;word-break:break-word}
   .fq-card.fq-grande{grid-column:1/-1}
   .fq-card.fq-grande .fq-qr svg{width:85mm}
 }
+
+/* ===== instalar ===== */
+.instalar{display:flex;align-items:center;gap:12px;background:var(--card,#fff);border-radius:14px;padding:10px 12px;margin:14px 0 12px;position:relative;z-index:0}
+.instalar.hidden{display:none}
+.instalar img{border-radius:9px;flex:none}
+.instalar div{flex:1;min-width:0;display:flex;flex-direction:column}
+.instalar b{font-size:15px}
+.instalar span{font-size:13px;color:var(--muted)}
+.instalar .btn.mini{width:auto;padding:8px 14px;margin:0;font-size:15px;min-height:0}
+.instalar .x{background:none;border:0;font-size:24px;color:var(--muted);padding:0 4px;line-height:1}
+.passos{margin:8px 0 0;padding-left:22px;font-size:16px;line-height:1.5}
+.passos li{margin:6px 0}
+.passos .ic{display:inline-block;border:1px solid var(--muted);border-radius:6px;padding:0 6px;font-size:14px}
