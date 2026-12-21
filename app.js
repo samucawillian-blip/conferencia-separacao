@@ -246,12 +246,18 @@
     caixa.classList.add("hidden");
     lsSet("cs.quem", quem);
     comecarConferencia($("in-pedido").value.trim(), quem, r.itens, false);
-    if (pedidoFoto) {
+    if (pedidoCodigo) {
+      state.origem = pedidoCodigo.tipo === "qr" ? "qr" : "lista";
+      state.chavePedido = pedidoCodigo.chave || "";
+      logar("pedido_codigo", (pedidoCodigo.tipo === "qr" ? "Itens lidos do QR code do pedido" : "Pedido puxado da lista do dia pelo código " + pedidoCodigo.lido) + "; conferência por " + quem);
+      persistir();
+    } else if (pedidoFoto) {
       state.origem = "foto";
       logar("pedido_foto", "Itens do pedido lidos por foto (" + pedidoFoto.lidos + " reconhecidos" + (pedidoFoto.editado ? ", ajustados na revisão" : "") + ") e revisados por " + quem);
       persistir();
     }
     pedidoFoto = null; $("origem-foto").classList.add("hidden");
+    pedidoCodigo = null; $("origem-codigo").classList.add("hidden"); avisoSetup("");
     $("in-pedido").value = ""; $("in-itens").value = "";
   });
   $("in-csv").addEventListener("change", function (ev) {
@@ -614,7 +620,222 @@
     $("erro-setup").classList.add("hidden");
     fecharModal("modal-ocr");
   });
-  $("in-itens").addEventListener("input", function () { if (!this.value.trim()) { pedidoFoto = null; $("origem-foto").classList.add("hidden"); } });
+  $("in-itens").addEventListener("input", function () { if (!this.value.trim()) { pedidoFoto = null; $("origem-foto").classList.add("hidden"); pedidoCodigo = null; $("origem-codigo").classList.add("hidden"); avisoSetup(""); } });
+
+  /* ================= pedido pelo código (QR ou barras) ================= */
+  /* pedidos do dia importados do sistema da loja: { chave: { pedido, itens:[{codigo,nome,qtd}], extras:[], importado, conferido } } */
+  var pedidosDia = lsGet("cs.pedidos", {});
+  var pedidoCodigo = null;   /* { tipo: "lista"|"qr", pedido, lido } enquanto o formulário veio do código */
+  function chavePed(v) { return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^0+(?=\d)/, ""); }
+  function salvarPedidosDia() { lsSet("cs.pedidos", pedidosDia); atualizarContPedidos(); }
+  function atualizarContPedidos() {
+    var n = Object.keys(pedidosDia).filter(function (k) { return !pedidosDia[k].alias; }).length;
+    $("ped-cont").textContent = n ? n + (n === 1 ? " pedido" : " pedidos") : "";
+  }
+  function nomeDoCadastro(sku) {
+    var k = normCod(sku), achou = "";
+    Object.keys(mapa).some(function (e) { if (mapa[e] && normCod(mapa[e].sku) === k && mapa[e].nome) { achou = mapa[e].nome; return true; } return false; });
+    return achou;
+  }
+  function importarPedidosTexto(txt) {
+    var grupos = {}, ordem = [], ignoradas = 0;
+    String(txt || "").split(/\r?\n/).forEach(function (linha) {
+      linha = linha.trim(); if (!linha) return;
+      var sep = linha.indexOf(";") >= 0 ? ";" : (linha.indexOf("\t") >= 0 ? "\t" : ",");
+      var c = linha.split(sep).map(function (x) { return x.trim().replace(/^"|"$/g, ""); });
+      var nn = normNome(linha);
+      if (/pedido|venda|order/.test(nn) && /(sku|produto|codigo|quantidade|qtd)/.test(nn) && !/\d{3,}/.test(c[0] || "")) return; /* cabeçalho */
+      if (c.length < 3 || !c[0]) { ignoradas++; return; }
+      var ped = c[0], sku = c[1] || "", nome = c[2] || "", qtd = parseInt(String(c[3] || "1").replace(/[^\d]/g, ""), 10);
+      if (c.length === 3 && /^\d{1,4}$/.test(c[2])) { nome = ""; qtd = parseInt(c[2], 10); }
+      if (!sku && !nome) { ignoradas++; return; }
+      if (isNaN(qtd) || qtd < 1) qtd = 1;
+      if (!nome) nome = nomeDoCadastro(sku) || sku;
+      var k = chavePed(ped);
+      if (!k) { ignoradas++; return; }
+      if (!grupos[k]) { grupos[k] = { pedido: ped, itens: [], extras: [] }; ordem.push(k); }
+      grupos[k].itens.push({ codigo: normCod(sku), nome: nome, qtd: Math.min(qtd, 999) });
+      (c[4] || "").split(/[\s|]+/).forEach(function (x) { var kx = chavePed(x); if (kx && grupos[k].extras.indexOf(kx) < 0) grupos[k].extras.push(kx); });
+    });
+    var agora = Date.now();
+    ordem.forEach(function (k) {
+      var g = grupos[k];
+      pedidosDia[k] = { pedido: g.pedido, itens: g.itens, extras: g.extras, importado: agora, conferido: pedidosDia[k] && pedidosDia[k].conferido || null };
+      g.extras.forEach(function (x) { if (x !== k) pedidosDia[x] = { alias: k }; });
+    });
+    salvarPedidosDia();
+    return { pedidos: ordem.length, itens: ordem.reduce(function (t, k) { return t + grupos[k].itens.length; }, 0), ignoradas: ignoradas };
+  }
+  $("btn-pedidos-importar").addEventListener("click", function () {
+    var r = importarPedidosTexto($("in-pedidos").value);
+    $("pedidos-status").textContent = r.pedidos ? contar(r.pedidos, "pedido importado", "pedidos importados") + " (" + contar(r.itens, "linha", "linhas") + ")" + (r.ignoradas ? " · " + contar(r.ignoradas, "linha ignorada", "linhas ignoradas") : "") + "." : "Nenhum pedido encontrado. Use: pedido; SKU; nome; quantidade.";
+    if (r.pedidos) $("in-pedidos").value = "";
+  });
+  $("in-pedidos-arq").addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0]; ev.target.value = "";
+    if (!f) return;
+    var lr = new FileReader();
+    lr.onload = function () { $("in-pedidos").value = String(lr.result || ""); $("btn-pedidos-importar").click(); };
+    lr.readAsText(f);
+  });
+  $("btn-pedidos-apagar").addEventListener("click", function () {
+    doisToques(this, "Toque de novo pra apagar os pedidos importados", function () {
+      pedidosDia = {}; salvarPedidosDia(); $("pedidos-status").textContent = "Pedidos importados apagados.";
+    });
+  });
+
+  /* o que veio no código: lista de itens (QR) ou só um número pra procurar nos pedidos do dia */
+  function itensDoQR(txt) {
+    var t = String(txt || "").trim(), pedido = "", itens = [];
+    if (/^[\[{]/.test(t)) {
+      try {
+        var j = JSON.parse(t), lista = Array.isArray(j) ? j : (j.itens || j.items || j.produtos || null);
+        if (!Array.isArray(j)) pedido = String(j.pedido || j.order || j.numero || j.venda || j.order_id || "");
+        if (Array.isArray(lista)) lista.forEach(function (it) {
+          var sku = it.sku || it.codigo || it.cod || "", q = parseInt(it.qtd || it.quantidade || it.qty || it.quantity || 1, 10);
+          var nome = it.nome || it.produto || it.name || it.descricao || nomeDoCadastro(sku) || sku;
+          if (sku || nome) itens.push({ codigo: normCod(sku), nome: String(nome), qtd: isNaN(q) || q < 1 ? 1 : Math.min(q, 999) });
+        });
+      } catch (e) {}
+      return itens.length ? { pedido: pedido, itens: itens } : null;
+    }
+    if (!/[\n|;]/.test(t)) return null;
+    var partes = t.split(/\r?\n|\|/).map(function (x) { return x.trim(); }).filter(Boolean), resto = [];
+    partes.forEach(function (x, i) {
+      var mp = x.match(/^(?:pedido|venda|order|n[º°o])\s*[:#]?\s*(.+)$/i);
+      if (mp) { pedido = mp[1].trim(); return; }
+      var cmp = x.match(/^([A-Z0-9][A-Z0-9._\/-]{1,29})\s*[*x:=]\s*(\d{1,3})$/i);   /* SKU*2 */
+      if (cmp) { resto.push(cmp[1] + "; " + (nomeDoCadastro(cmp[1]) || cmp[1]) + "; " + cmp[2]); return; }
+      if (i === 0 && !/;/.test(x) && partes.length > 1) { pedido = x; return; }
+      resto.push(x);
+    });
+    var r = parseItens(resto.join("\n"));
+    if (!r.itens.length || r.erros.length) return null;
+    r.itens.forEach(function (it) { if (it.codigo && (!it.nome || it.nome === it.codigo)) it.nome = nomeDoCadastro(it.codigo) || it.nome; });
+    return { pedido: pedido, itens: r.itens };
+  }
+  function candidatosDoCodigo(txt) {
+    var t = String(txt || "").trim(), c = [];
+    function add(v) { var k = chavePed(v); if (k && k.length >= 3 && c.indexOf(k) < 0) c.push(k); }
+    add(t);
+    if (/^[\[{]/.test(t)) { try { var j = JSON.parse(t); Object.keys(j).forEach(function (k) { if (typeof j[k] !== "object") add(j[k]); }); } catch (e) {} }
+    var url = t.match(/[?&](?:pedido|order|id|venda|p|chNFe)=([^&#]+)/i); if (url) add(decodeURIComponent(url[1]));
+    var d44 = t.replace(/\D/g, "");
+    if (d44.length === 44) add(d44.slice(25, 34));   /* chave da NF-e: número da nota */
+    (t.match(/[A-Z]*\d[\dA-Z-]{3,}/gi) || []).forEach(add);
+    return c;
+  }
+  function acharPedido(txt) {
+    var cs = candidatosDoCodigo(txt);
+    for (var i = 0; i < cs.length; i++) {
+      var p = pedidosDia[cs[i]];
+      if (p && p.alias) p = pedidosDia[p.alias];
+      if (p && p.itens) return p;
+    }
+    return null;
+  }
+  function textoItens(itens) { return itens.map(function (it) { return (it.codigo ? it.codigo + "; " : "") + it.nome.replace(/;/g, ",") + "; " + it.qtd; }).join("\n"); }
+  function avisoSetup(msg) { var a = $("aviso-setup"); a.textContent = msg || ""; a.classList.toggle("hidden", !msg); }
+  function usarCodigoPedido(txt) {
+    txt = String(txt || "").trim();
+    if (!txt) return;
+    var q = itensDoQR(txt), p = q ? null : acharPedido(txt);
+    pedidoFoto = null; $("origem-foto").classList.add("hidden"); $("erro-setup").classList.add("hidden");
+    if (q || p) {
+      var itens = q ? q.itens : p.itens, ped = q ? q.pedido : p.pedido;
+      $("in-itens").value = textoItens(itens);
+      if (ped) $("in-pedido").value = ped;
+      pedidoCodigo = { tipo: q ? "qr" : "lista", pedido: ped || "", lido: txt.slice(0, 80), chave: p ? chavePed(p.pedido) : "" };
+      $("origem-codigo").textContent = (q ? "Itens lidos do QR code" : "Pedido " + p.pedido + " puxado da lista do dia") + " · confira e comece";
+      $("origem-codigo").classList.remove("hidden");
+      var conf = p && p.conferido;
+      avisoSetup(conf ? "Atenção: este pedido já foi conferido em " + dataHora(conf.quando) + " por " + conf.quem + ". Confira se não é envio em dobro." : "");
+      somCerto(); vibrar(60);
+    } else {
+      pedidoCodigo = null; $("origem-codigo").classList.add("hidden");
+      var cs = candidatosDoCodigo(txt);
+      if (!$("in-pedido").value.trim() && cs.length) $("in-pedido").value = cs[0].length <= 20 ? txt.length <= 20 ? txt : cs[0] : cs[0];
+      var nPed = Object.keys(pedidosDia).length;
+      avisoSetup("Li o código " + (txt.length > 40 ? txt.slice(0, 40) + "…" : txt) + ", mas " + (nPed ? "esse pedido não está nos pedidos do dia." : "não há pedidos do dia importados.") + " Importe a lista em “Pedidos do dia”, ou use a foto do pedido.");
+      if (!nPed) $("det-pedidos").open = true;
+      somPergunta();
+    }
+  }
+
+  /* câmera só pra ler o código do pedido: fecha no primeiro código lido */
+  var cpStream = null, cpTimer = null, cpZX = null, cpAtivo = false;
+  function fecharLeitorPedido() {
+    cpAtivo = false;
+    if (cpTimer) clearTimeout(cpTimer); cpTimer = null;
+    if (cpZX) { try { cpZX.reset(); } catch (e) {} cpZX = null; }
+    if (cpStream) { cpStream.getTracks().forEach(function (t) { t.stop(); }); cpStream = null; }
+    $("cp-video").srcObject = null;
+    $("cam-pedido").classList.add("hidden");
+    modalAberto = false;
+  }
+  function lidoPedido(txt) { if (!cpAtivo) return; fecharLeitorPedido(); usarCodigoPedido(txt); }
+  async function abrirLeitorPedido() {
+    if (cameraLigada) pararCamera();
+    $("cam-pedido").classList.remove("hidden"); modalAberto = true; cpAtivo = true;
+    $("cp-numero").value = ""; $("cp-status").textContent = "Abrindo a câmera…";
+    var video = $("cp-video"), cons = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sem-camera");
+      var det = null;
+      if ("BarcodeDetector" in window) {
+        try {
+          var sup = await window.BarcodeDetector.getSupportedFormats();
+          var f = ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "itf", "pdf417", "data_matrix", "aztec", "codabar", "upc_a"].filter(function (x) { return sup.indexOf(x) >= 0; });
+          if (f.indexOf("qr_code") >= 0) det = new window.BarcodeDetector({ formats: f });
+        } catch (e) { det = null; }
+      }
+      if (det) {
+        cpStream = await navigator.mediaDevices.getUserMedia(cons);
+        if (!cpAtivo) { fecharLeitorPedido(); return; }
+        video.srcObject = cpStream; await video.play();
+        $("cp-status").textContent = "Aponte para o QR code ou o código de barras";
+        var loop = async function () {
+          if (!cpAtivo) return;
+          try { if (video.readyState >= 2) { var a = await det.detect(video); if (a && a.length && a[0].rawValue) { lidoPedido(a[0].rawValue); return; } } } catch (e) {}
+          if (cpAtivo) cpTimer = setTimeout(loop, 120);
+        };
+        loop();
+      } else if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+        /* iPhone: ZXing lê barras e QR; o jsQR roda junto porque pega QR pequeno que o ZXing às vezes perde */
+        try { if (!window.jsQR) await carregarScript("vendor/jsqr.js"); } catch (e) {}
+        cpZX = new window.ZXing.BrowserMultiFormatReader(null, 150);
+        await cpZX.decodeFromConstraints(cons, video, function (res) { if (res && cpAtivo) lidoPedido(res.getText()); });
+        if (cpAtivo) $("cp-status").textContent = "Aponte para o QR code ou o código de barras";
+        if (window.jsQR) {
+          var cq = document.createElement("canvas"), cqx = cq.getContext("2d", { willReadFrequently: true });
+          var loopQR = function () {
+            if (!cpAtivo) return;
+            try {
+              if (video.readyState >= 2 && video.videoWidth) {
+                var kq = Math.min(1, 900 / Math.max(video.videoWidth, video.videoHeight));
+                cq.width = Math.round(video.videoWidth * kq); cq.height = Math.round(video.videoHeight * kq);
+                cqx.drawImage(video, 0, 0, cq.width, cq.height);
+                var dq = cqx.getImageData(0, 0, cq.width, cq.height), rq = window.jsQR(dq.data, cq.width, cq.height, { inversionAttempts: "attemptBoth" });
+                if (rq && rq.data) { lidoPedido(rq.data); return; }
+              }
+            } catch (e) {}
+            if (cpAtivo) cpTimer = setTimeout(loopQR, 250);
+          };
+          loopQR();
+        }
+      } else throw new Error("sem-leitor");
+    } catch (err) {
+      if (!cpAtivo) return;
+      if (cpStream) { cpStream.getTracks().forEach(function (t) { t.stop(); }); cpStream = null; }
+      $("cp-status").textContent = (err && err.message === "sem-leitor" ? "Este navegador não lê código." : motivoFalhaCamera(err)) + " Digite o nº do pedido abaixo.";
+      $("cp-numero").focus();
+    }
+  }
+  $("btn-cod-pedido").addEventListener("click", function () { garantirAudio(); comPermissao(abrirLeitorPedido); });
+  $("cp-fechar").addEventListener("click", fecharLeitorPedido);
+  $("cp-ok").addEventListener("click", function () { var v = $("cp-numero").value.trim(); if (!v) return; cpAtivo = true; lidoPedido(v); });
+  $("cp-numero").addEventListener("keydown", function (e) { if (e.key === "Enter") $("cp-ok").click(); });
+  atualizarContPedidos();
 
   /* ================= 2 · conferência ================= */
   function totalQtd() { return state.itens.reduce(function (s, i) { return s + i.qtd; }, 0); }
@@ -807,7 +1028,8 @@
     garantirAudio();
     var bruto = $("in-codigo").value.trim();
     if (!bruto) { $("in-codigo").focus(); return; }
-    var ehNome = state.itens.some(function (i) { return normNome(i.nome) === normNome(bruto) || normCod(i.nome) === normCod(bruto); });
+    var ehCodigo = state.itens.some(function (i) { return i.codigo && normCod(i.codigo) === normCod(bruto); });
+    var ehNome = !ehCodigo && state.itens.some(function (i) { return normNome(i.nome) === normNome(bruto) || normCod(i.nome) === normCod(bruto); });
     if (/\s/.test(bruto) || ehNome) { erroCodigo("Digite só o SKU ou o EAN da etiqueta, sem espaços. Nome do produto não vale como conferência."); return; }
     if (!/^[A-Z0-9][A-Z0-9._\-\/]{2,}$/.test(normCod(bruto))) { erroCodigo("Isso não parece um código. Use letras, números e hífen, no mínimo 3 caracteres."); return; }
     erroCodigo("");
@@ -1188,7 +1410,9 @@
     if (reg.erros.length) L.erros = "✕ " + contar(reg.erros.length, "erro travado", "erros travados") + " e corrigido" + (reg.erros.length > 1 ? "s" : "") + " antes de fechar: " +
       reg.erros.map(function (e) { return (e.nome || e.codigo) + (e.tipo === "quantidade" ? " (unidade a mais)" : " (item errado)"); }).join("; ") + ".";
     L.limpo = !sem && !reg.erros.length;
-    L.origem = reg.origem === "foto" ? "Lista de itens lida por foto do pedido e revisada por " + reg.quem + "." : "";
+    L.origem = reg.origem === "foto" ? "Lista de itens lida por foto do pedido e revisada por " + reg.quem + "." :
+      reg.origem === "qr" ? "Lista de itens lida do QR code do pedido." :
+      reg.origem === "lista" ? "Lista de itens puxada dos pedidos do dia pelo código do pedido." : "";
     var ma = reg.fotoModos.aberta, mf = reg.fotoModos.fechada;
     L.fotos = ma === "camera" && mf === "camera" ? "Fotos da caixa aberta e fechada tiradas pela câmera do app, com data e hora gravadas." :
       "Fotos: caixa aberta " + (ma === "camera" ? "tirada no app" : "ENVIADA como arquivo") + "; caixa fechada " + (mf === "camera" ? "tirada no app" : "ENVIADA como arquivo") + ".";
@@ -1291,6 +1515,7 @@
       reg.prova = await canvasBlob(canvas);
       reg.thumb = await miniatura(fotos.fechada.src);
       reg.resumo = resumoTexto(reg);
+      if (!reg.treino && state.chavePedido && pedidosDia[state.chavePedido]) { pedidosDia[state.chavePedido].conferido = { quando: reg.fim, quem: reg.quem }; salvarPedidosDia(); }
       reg.tamanho = reg.prova.size + reg.thumb.length;
       var ok = await dbPut(reg).then(function () { return true; }, function () { return false; });
       if (provaAtual && provaAtual.url) URL.revokeObjectURL(provaAtual.url);
@@ -1736,7 +1961,7 @@
 
   /* ================= início ================= */
   /* formulário sempre limpo ao abrir (inclusive quando o navegador tenta restaurar campos) */
-  function limparForm() { pedidoFoto = null; $("origem-foto").classList.add("hidden"); ["in-pedido", "in-itens", "in-quem", "in-codigo", "in-mapa"].forEach(function (id) { $(id).value = ""; }); validarSetup(); }
+  function limparForm() { pedidoFoto = null; $("origem-foto").classList.add("hidden"); pedidoCodigo = null; $("origem-codigo").classList.add("hidden"); avisoSetup(""); ["in-pedido", "in-itens", "in-quem", "in-codigo", "in-mapa"].forEach(function (id) { $(id).value = ""; }); validarSetup(); }
   limparForm();
   window.addEventListener("pageshow", function (e) { if (e.persisted && state.etapa === 1) limparForm(); });
 

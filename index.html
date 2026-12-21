@@ -53,14 +53,22 @@
       <label class="f" for="in-itens">Itens</label>
       <textarea id="in-itens" autocomplete="off" spellcheck="false" placeholder="SKU; nome; quantidade"></textarea>
       <div class="itens-acoes">
+        <button class="btn fantasma pequeno" id="btn-cod-pedido" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M14 14h2v2M20 14v2M14 20h2M18 18h2v2"/></svg>
+          Ler QR / código do pedido
+        </button>
+        <label class="link-btn" for="in-csv">Importar CSV</label>
+      </div>
+      <div class="itens-acoes">
         <label class="btn fantasma pequeno" for="in-foto-pedido" id="btn-foto-pedido">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           Ler pedido por foto
         </label>
-        <label class="link-btn" for="in-csv">Importar CSV</label>
       </div>
       <input type="file" id="in-foto-pedido" class="escondido" accept="image/*">
       <div class="origem-foto hidden" id="origem-foto">Itens lidos por foto · revise antes de começar</div>
+      <div class="origem-foto hidden" id="origem-codigo"></div>
+      <div class="aviso hidden" id="aviso-setup"></div>
       <input type="file" id="in-csv" class="escondido" accept=".csv,.txt,text/csv,text/plain">
       <div class="erro-campo hidden" id="erro-setup"></div>
     </div>
@@ -68,6 +76,18 @@
     <p class="motivo" id="motivo-comecar"></p>
 
     <button class="btn texto" id="btn-exemplo" type="button">Treinar com pedido de exemplo</button>
+    <details id="det-pedidos">
+      <summary>Pedidos do dia <span class="tag-mini" id="ped-cont"></span></summary>
+      <div class="inner">
+        <p class="nota-p">Importe a lista do seu sistema pra puxar o pedido pelo código. Uma linha por item: <b>pedido; SKU; nome; quantidade</b>. Nº de envio ou chave da nota podem vir numa 5ª coluna.</p>
+        <label class="btn fantasma" for="in-pedidos-arq">Escolher arquivo CSV</label>
+        <input type="file" id="in-pedidos-arq" class="escondido" accept=".csv,.txt,text/csv,text/plain">
+        <textarea id="in-pedidos" spellcheck="false" autocomplete="off" placeholder="2087; CAM-PRE-M; Camiseta Preta M; 2" aria-label="Pedidos do dia" style="margin-top:10px"></textarea>
+        <button class="btn primario" id="btn-pedidos-importar" type="button" style="margin-top:10px">Importar pedidos</button>
+        <div class="status-line" id="pedidos-status"></div>
+        <button class="btn texto" id="btn-pedidos-apagar" type="button">Apagar pedidos importados</button>
+      </div>
+    </details>
     <details id="det-etiquetas">
       <summary>Etiquetas do treino</summary>
       <div class="inner">
@@ -387,6 +407,19 @@
     <p>Pra ler códigos e fotografar a caixa. Nada sai do aparelho.</p>
     <button class="btn primario" id="mp-ok" type="button">Continuar</button>
     <button class="btn texto" id="mp-cancelar" type="button">Agora não</button>
+  </div>
+</div>
+
+<!-- leitor do código do pedido -->
+<div id="cam-pedido" class="camfoto hidden" role="dialog" aria-modal="true" aria-labelledby="cp-t">
+  <div class="cf-topo"><span id="cp-t">Código do pedido</span><button type="button" id="cp-fechar" class="link-btn claro">Cancelar</button></div>
+  <div class="cp-video"><video id="cp-video" playsinline muted></video><div class="cp-mira"></div></div>
+  <div class="cf-base">
+    <div class="cf-status" id="cp-status">Aponte para o QR code ou o código de barras</div>
+    <div class="cp-digitar">
+      <input type="text" id="cp-numero" autocomplete="off" inputmode="text" placeholder="Ou digite o nº do pedido" aria-label="Número do pedido">
+      <button type="button" class="btn amarelo pequeno" id="cp-ok">OK</button>
+    </div>
   </div>
 </div>
 

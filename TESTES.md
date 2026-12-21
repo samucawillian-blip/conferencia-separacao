@@ -40,7 +40,16 @@ Bateria de 8 imagens simuladas no computador, na resolução de câmera de celul
 
 Com códigos cadastrados na aba Códigos, o app corrige SKU e nome lidos com erro pelo mais parecido do cadastro.
 
+### Pedido pelo QR / código de barras (v7)
+Câmera simulada com o código na frente: **10 de 10 aprovados**.
+- QR com os itens (texto `SKU; nome; qtd` e formato curto `4412|SKU*2|SKU*1`) preenche o pedido sem importar nada.
+- Código de barras com o nº do pedido, chave da NF-e (DANFE) e QR de etiqueta com nº de envio acham o pedido nos Pedidos do dia.
+- Pedido já conferido avisa "envio em dobro"; código desconhecido avisa e não inventa itens.
+- Prova registra de onde veio a lista.
+- No iPhone o leitor de QR usa ZXing + jsQR (o ZXing sozinho perdeu um QR pequeno no teste).
+
 ## 2. Teste no aparelho real (falta fazer)
+- [ ] Ler QR / código: etiqueta do marketplace, DANFE e QR na tela de outro aparelho, com e sem Pedidos do dia importados.
 - [ ] Ler pedido por foto: lista impressa, etiqueta do marketplace e print do app do marketplace. Anote quantas linhas precisaram de correção.
 
 Abra https://samucawillian-blip.github.io/conferencia-separacao/ no celular. Marque cada célula: ✅ funcionou · ⚠️ funcionou com dificuldade · ❌ não funcionou.

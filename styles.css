@@ -272,3 +272,14 @@ dl.vinc dd{margin:0;font-weight:600;word-break:break-word}
 #mo-itens{min-height:150px}
 .mo-bruto{margin-top:10px}
 .mo-bruto pre{max-height:180px;overflow:auto}
+
+/* ===== v7 · código do pedido ===== */
+.itens-acoes{flex-wrap:wrap}
+.cp-video{position:relative;flex:1;min-height:0;display:flex}
+.cp-video video{flex:1;min-height:0;width:100%;object-fit:cover}
+.cp-mira{position:absolute;left:12%;right:12%;top:30%;bottom:30%;border:3px solid rgba(255,255,255,.85);border-radius:18px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
+.cp-digitar{display:flex;gap:8px;margin-top:12px}
+.cp-digitar input{flex:1;background:#1c1c1e;color:#fff;border:0}
+.nota-p{font-size:14px;color:var(--muted);margin:0 0 10px}
+#aviso-setup{margin-top:12px}
+#ped-cont:empty{display:none}
