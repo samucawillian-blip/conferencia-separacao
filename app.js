@@ -739,7 +739,8 @@
       return itens.length ? { pedido: pedido, itens: itens } : null;
     }
     if (!/[\n|;]/.test(t)) return null;
-    var partes = t.split(/\r?\n|\|/).map(function (x) { return x.trim(); }).filter(Boolean), resto = [];
+    var temLinhas = /\n/.test(t);
+    var partes = t.split(temLinhas ? /\r?\n/ : /\|/).map(function (x) { return x.trim(); }).filter(Boolean), resto = [];
     partes.forEach(function (x, i) {
       var mp = x.match(/^(?:pedido|venda|order|n[º°o])\s*[:#]?\s*(.+)$/i) || x.match(/^p\s*[:#]\s*(.+)$/i);
       if (mp) { pedido = mp[1].trim(); return; }
@@ -748,10 +749,49 @@
       if (i === 0 && !/;/.test(x) && partes.length > 1) { pedido = x; return; }
       resto.push(x);
     });
+    /* só linhas "a; b; c" vão pro leitor de lista; texto de documento vai pro leitor de colunas */
+    var estruturado = resto.length && resto.every(function (x) { return /;/.test(x); });
+    if (!estruturado) {
+      var doc = itensDoDocumento(resto);
+      return doc.itens.length ? { pedido: pedido, itens: doc.itens, semQtd: doc.semQtd } : null;
+    }
     var r = parseItens(resto.join("\n"));
     if (!r.itens.length || r.erros.length) return null;
     r.itens.forEach(function (it) { if (it.codigo && (!it.nome || it.nome === it.codigo)) it.nome = nomeDoCadastro(it.codigo) || it.nome; });
     return { pedido: pedido, itens: r.itens };
+  }
+  /* linha de documento: "Camiseta Preta M  CAM-PRE-M  7891000000014  1  R$ 34,90" (espaço, tab ou ;) */
+  function ehSkuToken(x) {
+    if (!x || x.length < 3 || x.length > 30 || /^\d{1,2}\/\d{1,2}/.test(x) || /^R\$/i.test(x)) return false;
+    var u = normCod(x);
+    if (buscarMapaSku(u)) return true;
+    return /^(?=.*[A-Z])[A-Z0-9]+(?:[-_.][A-Z0-9]+)+$/.test(u) || /^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{4,}$/.test(u);
+  }
+  function buscarMapaSku(u) { for (var k in mapa) if (mapa[k] && normCod(mapa[k].sku) === u) return mapa[k]; return null; }
+  function itensDoDocumento(linhas) {
+    var itens = [], semQtd = 0;
+    linhas.forEach(function (x) {
+      var junto = normNome(x);
+      if (/^[a-zà-ú ]{2,25}:\s/i.test(x) && !/;|\t/.test(x)) return;                  /* "Cliente: Maria" */
+      if (/\b(sku|qtd|quantidade|produto|descricao)\b/.test(junto) && !/\d{8,14}/.test(x)) return;  /* cabeçalho */
+      var cel = /\t|;/.test(x) ? x.split(/\t|;/).map(function (c) { return c.trim(); }).filter(Boolean) : x.split(/\s+/);
+      var iE = -1, iS = -1, k;
+      for (k = 0; k < cel.length; k++) { var dg = cel[k].replace(/\s/g, ""); if (iE < 0 && /^\d{8,14}$/.test(dg) && (eanValido(dg) || dg.length === 13)) iE = k; }
+      for (k = 0; k < cel.length; k++) if (k !== iE && iS < 0 && ehSkuToken(cel[k])) iS = k;
+      if (iE < 0 && iS < 0) return;
+      var fim = Math.max(iE, iS), q = 0;
+      for (k = fim + 1; k < cel.length; k++) {
+        if (/^R\$|,\d{2}$|\.\d{2}$/i.test(cel[k])) break;                            /* preço: para */
+        if (/^\d{1,3}$/.test(cel[k])) { q = parseInt(cel[k], 10); break; }
+      }
+      var ini = Math.min(iE < 0 ? 99 : iE, iS < 0 ? 99 : iS);
+      var nome = cel.slice(0, ini).join(" ").trim();
+      var sku = iS >= 0 ? normCod(cel[iS]) : "", ean = iE >= 0 ? cel[iE].replace(/\s/g, "") : "";
+      if (!nome) { var m = ean ? buscarMapa(ean) : null; nome = (m && m.nome) || nomeDoCadastro(sku) || sku || ean; }
+      if (!q) { q = 1; semQtd++; }
+      itens.push({ codigo: sku || ean, ean: ean, nome: nome, qtd: Math.min(q, 999) });
+    });
+    return { itens: itens, semQtd: semQtd };
   }
   function candidatosDoCodigo(txt) {
     var t = String(txt || "").trim(), c = [];
@@ -789,7 +829,7 @@
       $("origem-codigo").textContent = (q ? "Itens lidos do QR code" : "Pedido " + p.pedido + " puxado da lista do dia") + " · confira e comece";
       $("origem-codigo").classList.remove("hidden");
       var conf = p && p.conferido;
-      avisoSetup(conf ? "Atenção: este pedido já foi conferido em " + dataHora(conf.quando) + " por " + conf.quem + ". Confira se não é envio em dobro." : "");
+      avisoSetup(conf ? "Atenção: este pedido já foi conferido em " + dataHora(conf.quando) + " por " + conf.quem + ". Confira se não é envio em dobro." : (q && q.semQtd ? "Não achei a quantidade de " + q.semQtd + (q.semQtd > 1 ? " itens" : " item") + " (coloquei 1). Confira antes de começar." : ""));
       somCerto(); vibrar(60);
     } else {
       pedidoCodigo = null; $("origem-codigo").classList.add("hidden");
@@ -1096,9 +1136,23 @@
     return -1;
   }
 
+  /* QR do item ("SKU;EAN;nome;qtd", JSON ou texto) traz vários campos: usa o que for código de produto */
+  function extrairCodigoProduto(bruto) {
+    var t = String(bruto || "").trim();
+    if (!/[;\n\t|,{}\s]/.test(t)) return t;
+    var toks = [];
+    if (/^[\[{]/.test(t)) { try { var j = JSON.parse(t); (Array.isArray(j) ? j : [j]).forEach(function (o) { if (o && typeof o === "object") Object.keys(o).forEach(function (k) { if (typeof o[k] !== "object") toks.push(String(o[k])); }); }); } catch (e) {} }
+    t.split(/[;\r\n\t|,{}"\[\]\s]+|:\s*/).forEach(function (x) { if (x) toks.push(x); });
+    toks = toks.map(normCod).filter(function (x) { return x.length >= 3; });
+    var i;
+    if (state) for (i = 0; i < toks.length; i++) if (itemDoPedido(toks[i]) >= 0) return toks[i];
+    for (i = 0; i < toks.length; i++) if (eanValido(toks[i])) return toks[i];
+    for (i = 0; i < toks.length; i++) if (buscarMapa(toks[i])) return toks[i];
+    return t;
+  }
   function conferirCodigo(bruto, fonte) {
     if (bloqueado()) return;
-    var cod = normCod(bruto);
+    var cod = normCod(extrairCodigoProduto(bruto));
     if (!cod) return;
     var idx = itemDoPedido(cod);
     /* todo item do pedido veio com EAN: código desconhecido não é de nenhum deles, trava em vez de perguntar */
@@ -1292,7 +1346,7 @@
   var ultimoCod = "", ultimoVisto = 0, ultimoAceito = 0;
   var GAP_SAIDA = 500, INTERVALO_MIN = 700;
   function codigoDaCamera(cod) {
-    var agora = Date.now(), n = normCod(cod);
+    var agora = Date.now(), n = normCod(extrairCodigoProduto(cod));
     if (n === ultimoCod) {
       var saiu = agora - ultimoVisto > GAP_SAIDA;
       ultimoVisto = agora;

@@ -100,3 +100,16 @@ Abra https://samucawillian-blip.github.io/conferencia-separacao/ no celular. Mar
 - % bipado = bipadas ÷ unidades. Meta: **acima de 80%**.
 - **Abaixo de 50%**: é checklist, não poka-yoke. Revisar câmera e cadastro de códigos antes de prometer trava pro lojista.
 - Qualquer vínculo EAN → SKU errado: revisar a tela de confirmação antes do piloto.
+
+## v9 · QR com texto do pedido e QR do item na bipagem
+
+| Caso | Resultado |
+|---|---|
+| QR gerado pelo app (`P:` + `SKU;EAN;nome;qtd`) | PASS |
+| QR com o texto do pedido (cabeçalho, cliente, colunas por espaço) | PASS · rótulos ignorados, SKU/EAN/qtd certos |
+| Mesmo texto com colunas por tab | PASS |
+| Texto do pedido com 2 itens e preços | PASS · qtd 2 e 1, preço não vira quantidade |
+| QR do item (`SKU;EAN;nome;qtd`) lido na bipagem | PASS · conta 1 de 1 |
+| QR do item com texto solto ("nome SKU EAN") na bipagem | PASS |
+| QR de item de outro produto na bipagem | PASS · trava "Item errado" |
+| Suítes anteriores (v8 9/9, v7 10/10, treino 24/24, real 30/30) | PASS |
